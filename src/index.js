@@ -3,10 +3,11 @@ import ReactDOM from 'react-dom';
 import './index.css';
 import App from './App';
 import reportWebVitals from './reportWebVitals';
+import ASMList from './ASMList/ASMList';
 
 ReactDOM.render(
   <React.StrictMode>
-    <App />
+    <ASMList />
   </React.StrictMode>,
   document.getElementById('root')
 );
