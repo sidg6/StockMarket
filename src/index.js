@@ -4,10 +4,12 @@ import './index.css';
 import App from './App';
 import reportWebVitals from './reportWebVitals';
 import ASMList from './ASMList/ASMList';
+import IpoList from './IpoList';
 
 ReactDOM.render(
   <React.StrictMode>
-    <ASMList />
+    {/* <ASMList /> */}
+    <IpoList />
   </React.StrictMode>,
   document.getElementById('root')
 );
