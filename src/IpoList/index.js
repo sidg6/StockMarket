@@ -5,7 +5,7 @@ import './index.css'
 const IpoList = () => {
 
     const [ipoData, setIpoData] = useState([]);
-    const [gmpData, setGmpData] = useState([]);
+    // const [gmpData, setGmpData] = useState([]);
 
     useEffect(() => {
         const fetchData = async () => {
@@ -15,10 +15,10 @@ const IpoList = () => {
                 setIpoData(response?.data?.reportTableData);
             }
 
-            const gmpDataResponse = await axios.get('https://webnodejs.investorgain.com/cloud/report/data-read/331/1/7/2025/2025-26/0/all?search=&v=03-49');
-            if (response?.status === 200 && response?.data?.totalRecords > 0) {
-                setGmpData(response?.data?.reportTableData);
-            }
+            // const gmpDataResponse = await axios.get('https://webnodejs.investorgain.com/cloud/report/data-read/331/1/7/2025/2025-26/0/all?search=&v=03-49');
+            // if (response?.status === 200 && response?.data?.totalRecords > 0) {
+            //     setGmpData(response?.data?.reportTableData);
+            // }
         }
         fetchData();
     }, []);
