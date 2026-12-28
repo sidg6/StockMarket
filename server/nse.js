@@ -1,0 +1,275 @@
+// The only file that knows NSE's tool names and reply shapes.
+// Argument names are matched against each tool's published input schema at run time,
+// and replies are read by looking for known field names, so small changes don't break it.
+
+import { dayBefore, istDate, toIsoDate } from './dates.js';
+import { withRetry } from './limiter.js';
+import { McpError } from './mcpClient.js';
+import { SYMBOL_RE } from '../shared/breakout.js';
+
+const ALIASES = {
+  endDate: ['end_date', 'toDate', 'to_date'],
+  fromDate: ['from_date', 'from', 'startDate'],
+  toDate: ['to_date', 'to', 'endDate'],
+  date: ['trade_date', 'as_of_date'],
+  count: ['n', 'limit', 'top_n'],
+  symbolFilter: ['symbol_filter', 'prefix', 'filter'],
+  sortBy: ['sort_by', 'by', 'metric'],
+  direction: ['type', 'mover_type'],
+  query: ['q', 'keyword', 'search'],
+  indexName: ['index_name', 'index'],
+};
+const SYNONYMS = { value: ['value', 'turnover'], gain: ['gain', 'gainers', 'up'] };
+const flat = (s) => s.toLowerCase().replace(/[_-]/g, '');
+
+export function buildArgs(tool, wanted) {
+  const props = tool.inputSchema?.properties ?? {};
+  const args = {};
+  for (const [name, value] of Object.entries(wanted)) {
+    const names = [name, ...(ALIASES[name] ?? [])].map(flat);
+    const key = names.map((n) => Object.keys(props).find((k) => flat(k) === n)).find(Boolean);
+    if (!key) continue;
+    const allowed = props[key].enum;
+    args[key] = !allowed || allowed.includes(value)
+      ? value
+      : (allowed.find((a) => (SYNONYMS[value] ?? [value]).includes(String(a).toLowerCase())) ?? value);
+  }
+  // NSE marks most parameters as required: send 0 or "" to mean "use the default".
+  for (const key of tool.inputSchema?.required ?? []) {
+    if (key in args) continue;
+    const { type, default: fallback } = props[key] ?? {};
+    if (fallback !== undefined) args[key] = fallback;
+    else if (type === 'integer' || type === 'number') args[key] = 0;
+    else if (type === 'array') args[key] = [];
+    else if (type === 'boolean') args[key] = false;
+    else args[key] = flat(key) === 'date' ? 'today' : '';
+  }
+  return args;
+}
+
+export function num(v) {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+  if (typeof v !== 'string' || !v.trim()) return null;
+  const n = Number(v.replace(/,/g, ''));
+  return Number.isFinite(n) ? n : null;
+}
+
+const pick = (row, keys) => {
+  for (const key of keys) {
+    const v = row?.[key];
+    if (v !== undefined && v !== null && v !== '') return v;
+  }
+  return undefined;
+};
+const pickNum = (row, keys) => num(pick(row, keys));
+const positive = (v) => (v > 0 ? v : null);
+
+/** First array anywhere in the reply whose items pass `test`. */
+export function findRows(payload, test) {
+  const queue = [payload];
+  while (queue.length) {
+    const node = queue.shift();
+    if (!node || typeof node !== 'object') continue;
+    if (Array.isArray(node) && node[0] && typeof node[0] === 'object' && test(node[0])) return node;
+    queue.push(...Object.values(node));
+  }
+  return [];
+}
+
+/** Turnover arrives in rupees, lakh or crore depending on the tool. Pick the unit that fits price × volume. */
+export function turnoverCr(raw, volume, price) {
+  const estimate = volume && price ? (volume * price) / 1e7 : null;
+  if (!(raw > 0)) return estimate;
+  if (!estimate) return raw > 1e6 ? raw / 1e7 : raw;
+  return [raw, raw / 100, raw / 1e7].reduce((best, c) =>
+    Math.abs(Math.log(c / estimate)) < Math.abs(Math.log(best / estimate)) ? c : best,
+  );
+}
+
+export function normalizeQuote(row, updatedAt) {
+  const ltp = pickNum(row, ['lastTradedPrice', 'lastPrice', 'ltp', 'close', 'last_close']);
+  const prevClose = pickNum(row, ['preClose', 'preClosePrice', 'previousClose', 'prevClose', 'prev_close', 'prev_price']);
+  const volume = pickNum(row, ['volume', 'totalTradedVolume', 'trade_quantity']) ?? 0;
+  let changePct = pickNum(row, ['perChange', 'pChange', 'pct_change', 'changePct']);
+  if (changePct === null && ltp && prevClose) changePct = (ltp / prevClose - 1) * 100;
+  return {
+    symbol: String(row.symbol).toUpperCase(),
+    series: row.series ?? 'EQ',
+    open: pickNum(row, ['open', 'openPrice']),
+    high: pickNum(row, ['high', 'highPrice', 'dayHigh']),
+    low: pickNum(row, ['low', 'lowPrice', 'dayLow']),
+    ltp,
+    prevClose,
+    changePct,
+    volume,
+    valueCr: turnoverCr(pickNum(row, ['value', 'totalTradedValue', 'turnover', 'traded_value']), volume, ltp),
+    high52: positive(pickNum(row, ['fiftyTwoWeekHigh', 'yearHigh', 'ch52WeekHigh', '52w_high'])),
+    date: istDate(pick(row, ['latestTimestamp', 'date']) ?? updatedAt),
+  };
+}
+
+export function normalizeQuotes(payload, rows) {
+  return (rows ?? findRows(payload, (r) => r.symbol !== undefined))
+    .map((r) => normalizeQuote(r, payload?.updatedAt ?? payload?.date))
+    .filter((q) => q.ltp > 0 && SYMBOL_RE.test(q.symbol));
+}
+
+const CLOSE_KEYS = ['close', 'closePrice', 'ltp'];
+const DATE_KEYS = ['date', 'timestamp', 'tradeDate', 'trade_date'];
+
+export function normalizeBars(payload) {
+  return findRows(payload, (r) => pick(r, CLOSE_KEYS) !== undefined && pick(r, DATE_KEYS) !== undefined)
+    .map((r) => {
+      const close = pickNum(r, CLOSE_KEYS);
+      const open = pickNum(r, ['open', 'openPrice']) || close;
+      return {
+        date: toIsoDate(pick(r, DATE_KEYS)),
+        open,
+        high: pickNum(r, ['high', 'highPrice']) || Math.max(open, close),
+        low: pickNum(r, ['low', 'lowPrice']) || Math.min(open, close),
+        close,
+        prevClose: pickNum(r, ['prevClose', 'prev_close', 'previousClose']),
+        volume: pickNum(r, ['volume', 'totalTradedVolume']) ?? 0,
+        value: pickNum(r, ['totalTradedValue', 'traded_value', 'turnover']),
+      };
+    })
+    .filter((b) => b.date && b.close > 0);
+}
+
+export function normalizeActions(payload) {
+  return findRows(payload, (r) => pick(r, ['exDate', 'ex_date']) !== undefined)
+    .map((r) => ({
+      exDate: toIsoDate(pick(r, ['exDate', 'ex_date'])),
+      type: String(pick(r, ['actionType', 'action_type', 'type']) ?? ''),
+      purpose: String(pick(r, ['purpose', 'subject', 'description']) ?? ''),
+      factor: pickNum(r, ['adjustmentFactor', 'adjustment_factor', 'factor']),
+    }))
+    .filter((a) => a.exDate);
+}
+
+export const normalizeBreadth = (p) => ({
+  date: toIsoDate(pick(p, ['date', 'trade_date'])),
+  advances: pickNum(p, ['advances']),
+  declines: pickNum(p, ['declines']),
+  unchanged: pickNum(p, ['unchanged']),
+  total: pickNum(p, ['total_stocks', 'total']),
+  adRatio: pickNum(p, ['ad_ratio', 'adRatio']),
+});
+
+const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+
+export class NseData {
+  constructor({ eod, live, limit }) {
+    this.clients = { eod, live };
+    this.limit = limit;
+  }
+
+  call(server, name, wanted) {
+    const client = this.clients[server];
+    return withRetry(() =>
+      this.limit(async () => {
+        const tool = (await client.listTools()).find((t) => t.name === name);
+        if (!tool) throw new McpError(`NSE no longer lists the tool "${name}"`);
+        return client.callTool(name, buildArgs(tool, wanted));
+      }),
+    );
+  }
+
+  async breadth(date = 'today') {
+    const result = normalizeBreadth(await this.call('eod', 'get_market_breadth', { date }));
+    if (!result.date) throw new McpError('Market breadth reply had no date');
+    return result;
+  }
+
+  /** The live list is capped at 500 rows per call, so it is read one first letter at a time. */
+  async allEquities(onProgress = () => {}) {
+    const found = new Map();
+    const queue = [...ALPHABET];
+    let total = queue.length;
+    let done = 0;
+    let failures = 0;
+    let truncated = false;
+    let isPrefixFilter = true;
+
+    const read = async (prefix) => {
+      try {
+        const payload = await this.call('live', 'cm_get_equity_stocks', { count: 500, symbolFilter: prefix });
+        const rows = normalizeQuotes(payload);
+        if (rows.some((r) => !r.symbol.startsWith(prefix))) isPrefixFilter = false;
+        for (const row of rows) found.set(row.symbol, row);
+        if (rows.length >= 500) {
+          if (isPrefixFilter && prefix.length < 3) {
+            const more = [...`${ALPHABET}&-`].map((c) => prefix + c);
+            total += more.length;
+            queue.push(...more);
+          } else truncated = true;
+        }
+      } catch (err) {
+        // Some letters have no listed stock, which NSE may report as an error.
+        if (!/not found|no (data|stocks|records|results)/i.test(err.message) && ++failures > 5) throw err;
+      }
+      onProgress(++done, total);
+    };
+
+    while (queue.length) await Promise.all(queue.splice(0).map(read));
+    return { rows: [...found.values()], complete: !truncated && failures === 0 };
+  }
+
+  /** Fallback universe when the live server is down: the day's leaders from end-of-day data. */
+  async leaders(date) {
+    const replies = await Promise.all([
+      this.call('eod', 'get_top_by_volume', { date, count: 50, sortBy: 'value' }),
+      this.call('eod', 'get_top_movers', { date, count: 50, direction: 'gain' }),
+    ]);
+    const rows = replies.flatMap((p) => normalizeQuotes(p));
+    return [...new Map(rows.map((r) => [r.symbol, r])).values()];
+  }
+
+  /** Daily bars back to `since`, following NSE's three-month pages. */
+  async history(symbol, { since, maxPages = 8 } = {}) {
+    const bars = new Map();
+    let endDate = 'today';
+    for (let page = 0; page < maxPages; page++) {
+      let payload;
+      try {
+        payload = await this.call('eod', 'get_stock_history', { symbol, months: 3, endDate });
+      } catch (err) {
+        if (page > 0 && /not found|no data/i.test(err.message)) break; // before listing or 5-year limit
+        throw err;
+      }
+      const rows = normalizeBars(payload);
+      const before = bars.size;
+      for (const bar of rows) bars.set(bar.date, bar);
+      if (bars.size === before) break;
+      const oldest = rows.reduce((min, b) => (b.date < min ? b.date : min), rows[0].date);
+      if (since && oldest <= since) break;
+      endDate = payload.next_end_date ?? dayBefore(oldest);
+    }
+    return [...bars.values()].sort((a, b) => a.date.localeCompare(b.date));
+  }
+
+  async corporateActions(symbol) {
+    return normalizeActions(await this.call('eod', 'get_corporate_actions', { symbol, fromDate: '', toDate: '' }));
+  }
+
+  async movers(count = 10) {
+    const p = await this.call('live', 'nse_get_market_movers', { indexName: '', count });
+    return {
+      updatedAt: p.gainersUpdatedAt ?? p.updatedAt ?? null,
+      gainers: normalizeQuotes(p, p.gainers ?? []),
+      losers: normalizeQuotes(p, p.losers ?? []),
+    };
+  }
+
+  async topByValue(count = 10, date = 'today') {
+    return normalizeQuotes(await this.call('eod', 'get_top_by_volume', { date, count, sortBy: 'value' }));
+  }
+
+  async search(query) {
+    const p = await this.call('eod', 'search_symbols', { query });
+    return findRows(p, (r) => r.symbol !== undefined)
+      .map((r) => ({ symbol: String(r.symbol).toUpperCase(), close: pickNum(r, ['last_close', 'close']), lastDate: toIsoDate(r.last_date) }))
+      .filter((r) => SYMBOL_RE.test(r.symbol))
+      .slice(0, 15);
+  }
+}

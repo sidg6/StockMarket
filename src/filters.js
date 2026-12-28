@@ -1,0 +1,102 @@
+import { CEILINGS } from '../shared/breakout.js';
+
+export const DEFAULT_FILTERS = {
+  ceiling: 'breakout',
+  freshOnly: false,
+  minVolRatio: 0,
+  minPrice: '',
+  maxPrice: '',
+  minTurnover: '',
+  minChange: '',
+  maxRsi: '',
+  maxBase: '',
+  above50: false,
+  above200: false,
+  minScore: 0,
+  watchedOnly: false,
+};
+
+export const LEVELS = [
+  ['breakout', 'Any ceiling'],
+  ['20', '20-day'],
+  ['50', '50-day'],
+  ['252', '52-week'],
+  ['near', 'Within 2% below'],
+  ['all', 'All scanned'],
+];
+
+export const PRESETS = [
+  { name: 'Breakouts', filters: {} },
+  { name: '52-week highs', filters: { ceiling: '252', minVolRatio: 1.5 } },
+  { name: 'Volume surge', filters: { minVolRatio: 2 } },
+  { name: 'Tight base', filters: { maxBase: '15', above50: true } },
+  { name: 'About to break', filters: { ceiling: 'near', above50: true } },
+  { name: 'Everything', filters: { ceiling: 'all' } },
+];
+
+export const SORTS = [
+  ['score', 'Score'],
+  ['volRatio', 'Volume surge'],
+  ['changePct', 'Day change'],
+  ['abovePct', 'Distance above ceiling'],
+  ['turnoverCr', 'Turnover'],
+  ['rsi14', 'RSI'],
+  ['symbol', 'Symbol'],
+];
+
+export const presetFilters = (preset) => ({ ...DEFAULT_FILTERS, ...preset.filters });
+
+export const sameFilters = (a, b) => Object.keys(DEFAULT_FILTERS).every((key) => String(a[key]) === String(b[key]));
+
+export const activeCount = (filters) =>
+  Object.keys(DEFAULT_FILTERS).filter((key) => String(filters[key]) !== String(DEFAULT_FILTERS[key])).length;
+
+/** The ceiling worth showing for a stock: the longest one broken, else the nearest one above it. */
+export function headline(stock) {
+  const known = CEILINGS.map((c) => stock.ceilings[c.key] && { ...c, ...stock.ceilings[c.key] }).filter(Boolean);
+  const broken = known.filter((c) => c.above);
+  if (broken.length) return broken.at(-1);
+  return known.sort((a, b) => b.pct - a.pct)[0] ?? null;
+}
+
+function matchesLevel(stock, level, freshOnly) {
+  const list = Object.values(stock.ceilings).filter(Boolean);
+  if (level === 'near') return list.some((c) => !c.above && c.pct >= -2);
+  if (level === 'all') return !freshOnly || list.some((c) => c.fresh);
+  if (level === 'breakout') return list.some((c) => c.above && (!freshOnly || c.fresh));
+  const one = stock.ceilings[level];
+  return Boolean(one?.above && (!freshOnly || one.fresh));
+}
+
+const given = (v) => v !== '' && v !== null && v !== undefined;
+
+export function applyFilters(stocks, f, { query = '', watched = new Set() } = {}) {
+  const q = query.trim().toUpperCase();
+  // A search looks through everything scanned, whatever the filters say.
+  if (q) return stocks.filter((s) => s.symbol.includes(q));
+  return stocks.filter((s) =>
+    matchesLevel(s, f.ceiling, f.freshOnly)
+    && (!f.minVolRatio || s.volRatio >= f.minVolRatio)
+    && (!given(f.minPrice) || s.close >= Number(f.minPrice))
+    && (!given(f.maxPrice) || s.close <= Number(f.maxPrice))
+    && (!given(f.minTurnover) || s.turnoverCr >= Number(f.minTurnover))
+    && (!given(f.minChange) || s.changePct >= Number(f.minChange))
+    && (!given(f.maxRsi) || (s.rsi14 ?? 0) <= Number(f.maxRsi))
+    && (!given(f.maxBase) || s.baseDepthPct <= Number(f.maxBase))
+    && (!f.above50 || s.above50)
+    && (!f.above200 || s.above200)
+    && (!f.minScore || s.score >= f.minScore)
+    && (!f.watchedOnly || watched.has(s.symbol)));
+}
+
+export function sortStocks(stocks, { key, dir }) {
+  const sign = dir === 'asc' ? 1 : -1;
+  const read = key === 'abovePct' ? (s) => headline(s)?.pct : (s) => s[key];
+  return [...stocks].sort((a, b) => {
+    const x = read(a);
+    const y = read(b);
+    if (x == null || y == null) return (x == null) - (y == null);
+    const order = typeof x === 'string' ? x.localeCompare(y) : x - y;
+    return order * sign || a.symbol.localeCompare(b.symbol);
+  });
+}

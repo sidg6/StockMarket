@@ -1,0 +1,107 @@
+@media (max-width: 1240px) {
+  .wide-only { display: none; }
+}
+
+/* Tablet: filters move into a bottom sheet. */
+@media (max-width: 1040px) {
+  .scanner { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .filters-toggle { display: inline-flex; }
+  .filter-panel {
+    position: fixed;
+    inset: auto 0 0 0;
+    z-index: 41;
+    max-height: 85dvh;
+    padding: 0 20px calc(24px + env(safe-area-inset-bottom));
+    border-radius: 16px 16px 0 0;
+    background: var(--surface);
+    transform: translateY(105%);
+    visibility: hidden;
+    transition: transform 0.22s ease, visibility 0.22s;
+  }
+  .filter-panel.open { transform: none; visibility: visible; }
+  .sheet-backdrop { display: block; }
+  .sheet-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; padding: 14px 0; border-bottom: 1px solid var(--line); background: var(--surface); }
+  .sheet-head h2 { margin: 0; }
+  .two, .history { grid-template-columns: minmax(0, 1fr); }
+  .three { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* Phone: tabs move under the thumb and each result row becomes a block. */
+@media (max-width: 760px) {
+  .topbar-row { gap: 12px; padding: 10px 16px; }
+  .brand { font-size: 18px; }
+  .connection { gap: 0; font-size: 0; }
+  .connection.wait { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .connection.warn, .connection.bad { gap: 6px; font-size: 12px; }
+  .tabs {
+    position: fixed;
+    inset: auto 0 0 0;
+    z-index: 30;
+    gap: 0;
+    padding: 0 4px env(safe-area-inset-bottom);
+    background: var(--band);
+  }
+  .tabs a { flex: 1; justify-content: center; gap: 4px; padding: 12px 2px 13px; border-top: 3px solid transparent; border-bottom: 0; font-size: 13px; }
+  .tabs a[aria-current='page'] { border-top-color: var(--band-ink); }
+  main { padding: 14px 16px 96px; }
+  h1 { font-size: 23px; }
+
+  .presets { flex-wrap: nowrap; margin-inline: -16px; padding: 2px 16px 4px; overflow-x: auto; scrollbar-width: none; }
+  .presets button { flex: none; }
+  .toolbar input[type='search'] { flex-basis: 100%; max-width: none; }
+  .sort > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .toolbar .filters-toggle { flex: none; }
+  .sort { flex: 1 1 0; min-width: 0; }
+  .sort select { flex: 1; width: 100%; min-width: 0; }
+  .toolbar > .btn { padding-inline: 12px; }
+  .notice code { white-space: nowrap; }
+
+  .stocks, .stocks tbody { display: block; }
+  .stocks thead { display: none; }
+  .stocks tbody tr {
+    display: grid;
+    grid-template-columns: 34px minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      'watch   symbol  symbol price'
+      'chart   chart   chart  chart'
+      'ceiling ceiling volume score';
+    align-items: center;
+    gap: 6px 14px;
+    padding: 12px;
+    border-bottom: 1px solid var(--line);
+  }
+  .stocks td { padding: 0; border: 0; }
+  .stocks .c-watch { grid-area: watch; width: auto; padding: 0; }
+  .stocks .c-symbol { grid-area: symbol; min-width: 0; }
+  .stocks .c-price { grid-area: price; text-align: right; }
+  .stocks .c-price .sub { justify-content: flex-end; }
+  .stocks .c-chart { grid-area: chart; }
+  .stocks .c-ceiling { grid-area: ceiling; min-width: 0; }
+  .stocks .c-ceiling .sub { flex-wrap: wrap; row-gap: 2px; }
+  .stocks .c-volume { grid-area: volume; }
+  .stocks .c-score { grid-area: score; min-width: 58px; }
+  .stocks .wide-only { display: none; }
+  .symbol-btn { font-size: 16px; }
+  .spark { width: 100%; height: 52px; }
+  .unit { display: inline; color: var(--muted); font-size: 12px; font-weight: 400; }
+
+  .three { grid-template-columns: minmax(0, 1fr); }
+  .drawer { width: 100%; padding: 0 16px 32px; }
+  .drawer-head { padding-top: 12px; }
+  .drawer-actions { width: 100%; }
+  .drawer-actions .btn { flex: 1; }
+  input[type='search'], input[type='text'], input[type='number'], select { font-size: 16px; }
+}
+
+/* Narrowest phones. */
+@media (max-width: 380px) {
+  .topbar-row { gap: 8px; padding-inline: 12px; }
+  .brand { gap: 8px; font-size: 16px; }
+  .logo { width: 28px; height: 28px; }
+  .selectable { font-size: 13px; }
+  .selectable th, .selectable td { padding-right: 6px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; }
+}

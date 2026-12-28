@@ -1,70 +1,137 @@
-# Getting Started with Create React App
+# Breakout Desk
 
-This project was bootstrapped with [Create React App](https://github.com/facebook/create-react-app).
+A breakout stock scanner for NSE, for your own use. React and plain CSS in the browser, a small
+Node server behind it, and data from NSE's MCP servers. It saves everything it fetches.
 
-## Available Scripts
+**Not yet run against NSE's real servers.** It was built and tested against a sample server that
+copies NSE's published tools. Run the check in step 2 before you rely on it.
 
-In the project directory, you can run:
+## Run it
 
-### `npm start`
+You need Node.js 18.18 or newer. The front end is already built, so there is nothing to install.
 
-Runs the app in the development mode.\
-Open [http://localhost:3000](http://localhost:3000) to view it in your browser.
+1. Try it with made-up data:
 
-The page will reload when you make changes.\
-You may also see any lint errors in the console.
+       node server/index.js --demo
 
-### `npm test`
+   Open http://localhost:8787. Stop it with Ctrl+C.
 
-Launches the test runner in the interactive watch mode.\
-See the section about [running tests](https://facebook.github.io/create-react-app/docs/running-tests) for more information.
+2. Check that NSE answers the way the app expects:
 
-### `npm run build`
+       node scripts/check-nse.js
 
-Builds the app for production to the `build` folder.\
-It correctly bundles React in production mode and optimizes the build for the best performance.
+   Each line should start with ✓. If one starts with ✗, keep `data/nse-check.json`: it holds what
+   NSE actually sent, which is what a fix needs.
 
-The build is minified and the filenames include the hashes.\
-Your app is ready to be deployed!
+3. Run it on real data:
 
-See the section about [deployment](https://facebook.github.io/create-react-app/docs/deployment) for more information.
+       node server/index.js
 
-### `npm run eject`
+   Open http://localhost:8787 and press **Scan market**. The first scan takes several minutes
+   because it downloads a year of prices for up to 150 stocks. Later scans fetch only new days.
 
-**Note: this is a one-way operation. Once you `eject`, you can't go back!**
+Scan after about 7 pm India time, when the day's volume is final. A scan during market hours
+works, but volume covers only part of the day, and the app says so.
 
-If you aren't satisfied with the build tool and configuration choices, you can `eject` at any time. This command will remove the single build dependency from your project.
+### On your phone
 
-Instead, it will copy all the configuration files and the transitive dependencies (webpack, Babel, ESLint, etc) right into your project so you have full control over them. All of the commands except `eject` will still work, but they will point to the copied scripts so you can tweak them. At this point you're on your own.
+    node server/index.js --host 0.0.0.0
 
-You don't have to ever use `eject`. The curated feature set is suitable for small and middle deployments, and you shouldn't feel obligated to use this feature. However we understand that this tool wouldn't be useful if you couldn't customize it when you are ready for it.
+Then open `http://<your computer's IP address>:8787` on a phone on the same Wi-Fi. There is no
+sign-in, so anyone on that network can open it too. Don't do this on public Wi-Fi.
 
-## Learn More
+### Scan automatically
 
-You can learn more in the [Create React App documentation](https://facebook.github.io/create-react-app/docs/getting-started).
+    node server/index.js --auto-scan
 
-To learn React, check out the [React documentation](https://reactjs.org/).
+Scans every weekday after 7 pm India time, as long as the app is running.
 
-### Code Splitting
+## Tabs
 
-This section has moved here: [https://facebook.github.io/create-react-app/docs/code-splitting](https://facebook.github.io/create-react-app/docs/code-splitting)
+| Tab | What it shows |
+| --- | --- |
+| Scanner | Quick screens (Breakouts, 52-week highs, Volume surge, Tight base, About to break, Everything), filters, sorting and search. Tap a stock for its chart, ceilings, numbers and corporate actions. |
+| Watchlist | Stocks you starred. They are included in every scan. |
+| Market | How many stocks rose and fell, gainers, losers, most traded. |
+| History | What happened after each earlier breakout the app recorded. |
+| Data | Where the data is, downloads (JSON, CSV), scan settings, NSE connection status. |
 
-### Analyzing the Bundle Size
+## What counts as a breakout
 
-This section has moved here: [https://facebook.github.io/create-react-app/docs/analyzing-the-bundle-size](https://facebook.github.io/create-react-app/docs/analyzing-the-bundle-size)
+- **Ceiling:** the highest price of the previous 20, 50 or 250 sessions. The 52-week one needs at
+  least 200 sessions of history.
+- **Breakout:** the latest close is above a ceiling. **Just broke** means the day before had not
+  closed above its ceiling.
+- **Volume:** today's volume divided by the average of the previous 20 sessions.
+- **History signal:** above a ceiling on at least 1.5 times average volume.
+- **Score (0 to 100):** ceiling broken (35 for 52-week, 25 for 50-day, 15 for 20-day, 8 if within
+  2% below one), volume (up to 25, full at 3 times), trend (10 above the 50-day average and 10 above
+  the 200-day), close near the day's high (up to 10), tight base (up to 10), minus 5 if RSI is
+  above 80.
 
-### Making a Progressive Web App
+The score ranks setups so you know which charts to open first. It has not been back-tested and
+does not predict returns.
 
-This section has moved here: [https://facebook.github.io/create-react-app/docs/making-a-progressive-web-app](https://facebook.github.io/create-react-app/docs/making-a-progressive-web-app)
+## Which stocks a scan checks
 
-### Advanced Configuration
+It reads the whole live equity list, then fetches price history only for the likeliest: EQ series,
+price at least ₹50, turnover at least ₹5 crore, and either within 10% of the 52-week high or up 3%
+on the day. The best 150 are kept, plus your watchlist and recent signals. Change these numbers on
+the Data tab.
 
-This section has moved here: [https://facebook.github.io/create-react-app/docs/advanced-configuration](https://facebook.github.io/create-react-app/docs/advanced-configuration)
+## Your data
 
-### Deployment
+Everything is plain JSON in the `data/` folder. Back up that folder to keep your history.
 
-This section has moved here: [https://facebook.github.io/create-react-app/docs/deployment](https://facebook.github.io/create-react-app/docs/deployment)
+    data/bars/SYMBOL.json      daily prices and corporate actions
+    data/scans/DATE.json       that day's scan results
+    data/market/DATE.json      that day's full market list
+    data/breadth.json          rises and falls by day
+    data/watchlist.json        your watchlist
+    data/settings.json         scan settings
 
-### `npm run build` fails to minify
+Sample mode uses `data-demo/`, which is wiped each time it starts. It never touches `data/`.
 
-This section has moved here: [https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify](https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify)
+## Options
+
+| Flag | Environment variable | Default |
+| --- | --- | --- |
+| `--port 9000` | `PORT` | 8787 |
+| `--host 0.0.0.0` | `HOST` | 127.0.0.1 |
+| `--demo` | `DEMO=1` | off |
+| `--auto-scan` | `AUTO_SCAN=1` | off |
+| | `DATA_DIR` | `data/` |
+| | `HISTORY_MONTHS` | 12 |
+| | `NSE_CONCURRENCY` | 3 requests at once |
+| | `NSE_GAP_MS` | 200 ms between requests |
+| | `NSE_EOD_URL`, `NSE_LIVE_URL` | NSE's two MCP addresses |
+
+NSE's server is free and shared, so please don't raise the request limits much.
+
+## Change the code
+
+    npm install
+    npm run dev      # rebuilds the front end as you save
+    npm run build
+    npm test
+
+    server/    NSE client, scanner, storage, HTTP API (server/nse.js is the only file that knows NSE's formats)
+    shared/    breakout rules, indicators, split and bonus adjustment
+    src/       React app: components/, tabs/, styles/
+    demo/      sample NSE server with made-up stocks
+    test/      tests
+    docs/      NSE API notes and design decisions
+
+The server is needed because NSE's MCP addresses refuse requests from other websites, so a React
+page cannot call them directly.
+
+## Limits
+
+- NSE says its MCP data is for information and learning, not for real-time trading, investment
+  advice, commercial products or redistribution. Keep the app to yourself and don't put it on a
+  public website. Read NSE's [terms of use](https://www.nseindia.com/static/nse-terms-of-use).
+- Live prices are 1 to 3 minutes behind.
+- NSE's history is not adjusted for splits or bonus issues. The app adjusts for both using
+  corporate actions, and warns about other large price jumps. It does not adjust for dividends,
+  rights issues or demergers.
+- This is not investment advice.
