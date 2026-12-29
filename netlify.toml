@@ -1,0 +1,6 @@
+"$schema" = "https://open-api.netlify.com/netlify.schema.json"
+
+[build]
+  command = "npm run build"
+  # index.html lives in public/, and build.mjs writes the bundle to public/dist/.
+  publish = "public"
