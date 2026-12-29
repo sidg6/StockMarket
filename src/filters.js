@@ -89,6 +89,35 @@ export function applyFilters(stocks, f, { query = '', watched = new Set() } = {}
     && (!f.watchedOnly || watched.has(s.symbol)));
 }
 
+// The quick scan has today's numbers only, so it has its own short list of screens.
+export const QUICK_VIEWS = [
+  ['new', 'New 52-week high', (s) => s.newHigh],
+  ['near', 'Within 2% of high', (s) => s.from52wHighPct != null && s.from52wHighPct >= -2],
+  ['up', 'Up 3% or more', (s) => s.changePct >= 3],
+  ['all', 'Everything', () => true],
+];
+
+export const QUICK_SORTS = [
+  ['changePct', 'Day change'],
+  ['from52wHighPct', 'Closest to 52-week high'],
+  ['turnoverCr', 'Turnover'],
+  ['volume', 'Volume'],
+  ['symbol', 'Symbol'],
+];
+
+export const DEFAULT_QUICK = { view: 'new', key: 'changePct', dir: 'desc', minPrice: '', maxPrice: '', minTurnover: '' };
+
+export function applyQuick(stocks, f, { query = '' } = {}) {
+  const q = query.trim().toUpperCase();
+  if (q) return stocks.filter((s) => s.symbol.includes(q));
+  const [, , matches] = QUICK_VIEWS.find(([id]) => id === f.view) ?? QUICK_VIEWS[0];
+  return stocks.filter((s) =>
+    matches(s)
+    && (!given(f.minPrice) || s.close >= Number(f.minPrice))
+    && (!given(f.maxPrice) || s.close <= Number(f.maxPrice))
+    && (!given(f.minTurnover) || s.turnoverCr >= Number(f.minTurnover)));
+}
+
 export function sortStocks(stocks, { key, dir }) {
   const sign = dir === 'asc' ? 1 : -1;
   const read = key === 'abovePct' ? (s) => headline(s)?.pct : (s) => s[key];

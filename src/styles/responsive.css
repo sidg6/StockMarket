@@ -71,6 +71,8 @@
     border-bottom: 1px solid var(--line);
   }
   .stocks td { padding: 0; border: 0; }
+  .stocks.quick tbody tr { grid-template-areas: 'watch symbol symbol price' 'ceiling ceiling ceiling volume' 'ceiling ceiling ceiling score'; row-gap: 3px; }
+  .limits { grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; }
   .stocks .c-watch { grid-area: watch; width: auto; padding: 0; }
   .stocks .c-symbol { grid-area: symbol; min-width: 0; }
   .stocks .c-price { grid-area: price; text-align: right; }

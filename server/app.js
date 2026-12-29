@@ -95,18 +95,20 @@ export function createApp({ config, store, nse, scanner, clients }) {
   }
 
   async function stockDetail(symbol) {
-    const scan = await store.latestScan();
-    const tradingDate = scan?.tradingDate ?? (await nse.breadth()).date;
+    // Whichever scan ran last, quick or full, tells which day it is.
+    const [full, quick] = await Promise.all([store.latestScan(), store.getQuick()]);
+    const scan = [full, quick].filter(Boolean).sort((a, b) => b.generatedAt.localeCompare(a.generatedAt))[0];
+    const tradingDate = scan?.tradingDate ?? scanner.partial?.tradingDate ?? (await nse.breadth()).date;
     let record;
     const notes = [];
     try {
-      record = await scanner.loadSymbol(symbol, tradingDate);
+      record = await scanner.loadSymbol(symbol, tradingDate, { wantActions: true });
     } catch (err) {
       record = await store.getSymbol(symbol);
       if (!record) throw new HttpError(502, `Couldn't load ${symbol}: ${err.message}`);
       notes.push(`Showing saved prices. NSE could not be reached: ${err.message}`);
     }
-    const quote = scan ? (await store.getMarket(scan.date)).find((q) => q.symbol === symbol) : null;
+    const quote = scanner.quotes.get(symbol) ?? (scan ? (await store.getMarket(scan.date)).find((q) => q.symbol === symbol) : null);
     const { bars, warnings, applied, live } = scanner.series(record, quote);
     return {
       symbol,
@@ -114,6 +116,7 @@ export function createApp({ config, store, nse, scanner, clients }) {
       bars: bars.slice(-320),
       metrics: analyze(bars),
       actions: [...record.actions].sort((a, b) => b.exDate.localeCompare(a.exDate)).slice(0, 12),
+      actionsKnown: Boolean(record.actionsAt),
       adjusted: applied.map((a) => ({ exDate: a.exDate, purpose: a.purpose || a.type, multiplier: a.multiplier })),
       warnings: [...notes, ...warnings],
     };
@@ -124,12 +127,16 @@ export function createApp({ config, store, nse, scanner, clients }) {
       checkConnections();
       return { demo: config.demo, connection, scan: scanner.progress, storage: await store.stats() };
     }],
-    ['GET', /^\/api\/scan\/latest$/, async () => ({ scan: await store.latestScan() })],
+    // Until the first scan is saved, show what the running one has analysed so far.
+    ['GET', /^\/api\/scan\/latest$/, async () => ({
+      scan: (await store.latestScan()) ?? (scanner.partial?.stocks.length ? scanner.partial : null),
+    })],
     ['POST', /^\/api\/scan$/, async ({ req }) => {
-      await readBody(req);
-      if (!scanner.start()) throw new HttpError(409, 'A scan is already running');
+      const { mode } = await readBody(req);
+      if (!scanner.start(mode === 'quick' ? 'quick' : 'full')) throw new HttpError(409, 'A scan is already running');
       return { started: true };
     }],
+    ['GET', /^\/api\/quick\/latest$/, async () => ({ scan: await store.getQuick() })],
     ['GET', /^\/api\/stock\/([^/]+)$/, ({ match }) => stockDetail(symbolFrom(match[1]))],
     ['GET', /^\/api\/market$/, readMarket],
     ['GET', /^\/api\/search$/, async ({ url }) => {

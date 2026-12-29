@@ -27,8 +27,9 @@ You need Node.js 18.18 or newer. The front end is already built, so there is not
 
        node server/index.js
 
-   Open http://localhost:8787 and press **Scan market**. The first scan takes several minutes
-   because it downloads a year of prices for up to 150 stocks. Later scans fetch only new days.
+   Open http://localhost:8787 and press **Scan market**. This runs a **quick scan**: today's prices
+   for the whole market, in seconds. Tap a stock to load its year of prices. For volume surge, 20 and
+   50-day breakouts and scores across many stocks, switch to **Full scan** on the Scanner tab.
 
 Scan after about 7 pm India time, when the day's volume is final. A scan during market hours
 works, but volume covers only part of the day, and the app says so.
@@ -44,14 +45,44 @@ sign-in, so anyone on that network can open it too. Don't do this on public Wi-F
 
     node server/index.js --auto-scan
 
-Scans every weekday after 7 pm India time, as long as the app is running.
+Runs a full scan every weekday after 7 pm India time, as long as the app is running.
+
+## How long a scan takes
+
+| | Quick scan | Full scan |
+| --- | --- | --- |
+| What it reads | Today's market list | The list, plus a year of prices for up to 150 stocks |
+| Requests, first time | about 37 | about 650 |
+| At 1 second a request | about 15 seconds | 3 to 4 minutes |
+| Shows | New 52-week highs, stocks near their high, strong days | Also volume surge, 20 and 50-day breakouts, RSI, averages, score |
+| Recorded in History | no | yes |
+
+A stock opened from the quick scan takes about 4 requests the first time, and is then saved.
+
+The first full scan downloads a year of prices for up to 150 stocks. NSE gives at most three months per
+request, so that is about four requests a stock, roughly 650 in all, run three at a time. At one
+second a request that is 3 to 4 minutes; if NSE is slower it takes longer in proportion. Stocks
+appear on screen as they are analysed, likeliest first, so you don't have to wait for the end.
+
+Later full scans only fetch what is new. For stocks scanned on the previous trading day, the app asks
+for 50 at a time.
+
+When any scan ends, the terminal shows how long it took, how many requests it made and how long NSE
+took to answer each one. If it feels slow:
+
+- Use the quick scan, and open only the stocks that interest you.
+- Lower **Most stocks in a full scan** on the Data tab. 60 stocks is under half the work of 150.
+- Leave the app open with `--auto-scan`, so the day's scan is done before you look.
+
+**Updating from an earlier copy:** replace the app's files with the new ones and keep your `data/`
+folder, so nothing is downloaded twice.
 
 ## Tabs
 
 | Tab | What it shows |
 | --- | --- |
-| Scanner | Quick screens (Breakouts, 52-week highs, Volume surge, Tight base, About to break, Everything), filters, sorting and search. Tap a stock for its chart, ceilings, numbers and corporate actions. |
-| Watchlist | Stocks you starred. They are included in every scan. |
+| Scanner | **Quick scan:** New 52-week high, Within 2% of high, Up 3% or more, with price and turnover limits. **Full scan:** quick screens (Breakouts, 52-week highs, Volume surge, Tight base, About to break, Everything) and filters. Tap a stock for its chart, ceilings, numbers and corporate actions. |
+| Watchlist | Stocks you starred, with figures from whichever scan ran last. They are included in every scan. |
 | Market | How many stocks rose and fell, gainers, losers, most traded. |
 | History | What happened after each earlier breakout the app recorded. |
 | Data | Where the data is, downloads (JSON, CSV), scan settings, NSE connection status. |
@@ -74,16 +105,21 @@ does not predict returns.
 
 ## Which stocks a scan checks
 
-It reads the whole live equity list, then fetches price history only for the likeliest: EQ series,
-price at least ₹50, turnover at least ₹5 crore, and either within 10% of the 52-week high or up 3%
-on the day. The best 150 are kept, plus your watchlist and recent signals. Change these numbers on
-the Data tab.
+Both scans read the whole live equity list and keep the likeliest: EQ series, price at least ₹50,
+turnover at least ₹5 crore, and either within 10% of the 52-week high or up 3% on the day. Your
+watchlist is always added. The quick scan lists all of these. The full scan fetches price history
+for the best 150, plus recent signals. Change these numbers on the Data tab.
+
+In the quick scan, **New high today** means today's highest price is also the highest of the last
+52 weeks, going by the figure in NSE's list. It doesn't say the price closed above the old high, or
+on unusual volume: open the stock to see that.
 
 ## Your data
 
 Everything is plain JSON in the `data/` folder. Back up that folder to keep your history.
 
     data/bars/SYMBOL.json      daily prices and corporate actions
+    data/quick.json            the latest quick scan
     data/scans/DATE.json       that day's scan results
     data/market/DATE.json      that day's full market list
     data/breadth.json          rises and falls by day

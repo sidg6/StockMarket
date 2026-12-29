@@ -31,10 +31,12 @@ export async function startServer(config = loadConfig()) {
   if (config.demo) {
     const { seedDemo } = await import('../demo/seed.js');
     await seedDemo(store, config.mock.market);
-    scanner.start();
+    scanner.start('quick');
+    await scanner.current;
+    scanner.start('full');
   }
   if (config.autoScan) scheduleDailyScan(scanner);
-  return { server, scanner, store };
+  return { server, scanner, store, nse };
 }
 
 /** Once every weekday evening, after NSE publishes the day's final numbers. */

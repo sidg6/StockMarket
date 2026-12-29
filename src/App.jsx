@@ -3,7 +3,7 @@ import { api } from './api.js';
 import Header, { TABS } from './components/Header.jsx';
 import Notices from './components/Notices.jsx';
 import StockDetail from './components/StockDetail.jsx';
-import { closeStock, openStock, useHashRoute } from './hooks.js';
+import { closeStock, openStock, useHashRoute, useStoredState } from './hooks.js';
 import DataTab from './tabs/DataTab.jsx';
 import HistoryTab from './tabs/HistoryTab.jsx';
 import MarketTab from './tabs/MarketTab.jsx';
@@ -19,7 +19,10 @@ export default function App() {
   }, [tab]);
   const [status, setStatus] = useState(null);
   const [offline, setOffline] = useState(false);
-  const [scan, setScan] = useState(undefined); // undefined while loading, null if none saved
+  const [scan, setScan] = useState(undefined); // the full scan: undefined while loading, null if none saved
+  const [quick, setQuick] = useState(undefined); // the quick scan, likewise
+  const [prefs, setPrefs] = useStoredState('desk.scanner', { view: 'quick' });
+  const view = prefs.view === 'full' ? 'full' : 'quick';
   const [watchlist, setWatchlist] = useState([]);
   const [error, setError] = useState(null);
 
@@ -34,10 +37,22 @@ export default function App() {
     [],
   );
 
+  const loadQuick = useCallback(
+    () => api.latestQuick().then(
+      (r) => setQuick(r.scan),
+      (e) => {
+        setError(e.message);
+        setQuick((current) => current ?? null);
+      },
+    ),
+    [],
+  );
+
   useEffect(() => {
     loadScan();
+    loadQuick();
     api.watchlist().then((r) => setWatchlist(r.symbols), (e) => setError(e.message));
-  }, [loadScan]);
+  }, [loadScan, loadQuick]);
 
   const running = Boolean(status?.scan.running);
   useEffect(() => {
@@ -62,10 +77,20 @@ export default function App() {
     };
   }, [running]);
 
+  // Before the first full scan is saved there is nothing to show, so keep collecting what has been analysed.
+  const filling = running && status.scan.mode !== 'quick' && (scan === null || Boolean(scan?.partial));
+  useEffect(() => {
+    if (!filling) return undefined;
+    const timer = setInterval(() => api.latestScan().then((r) => setScan(r.scan), () => {}), 3000);
+    return () => clearInterval(timer);
+  }, [filling]);
+
   const finishedAt = status?.scan.finishedAt;
   useEffect(() => {
-    if (finishedAt) loadScan();
-  }, [finishedAt, loadScan]);
+    if (!finishedAt) return;
+    loadScan();
+    loadQuick();
+  }, [finishedAt, loadScan, loadQuick]);
 
   const watched = useMemo(() => new Set(watchlist), [watchlist]);
 
@@ -87,8 +112,8 @@ export default function App() {
     starting.current = true;
     setError(null);
     try {
-      await api.startScan();
-      setStatus((s) => s && { ...s, scan: { running: true, phase: 'Starting', done: 0, total: 0 } });
+      await api.startScan(view);
+      setStatus((s) => s && { ...s, scan: { running: true, mode: view, phase: 'Starting', done: 0, total: 0 } });
     } catch (e) {
       setError(e.message);
     } finally {
@@ -104,8 +129,10 @@ export default function App() {
         <Header tab={tab} status={status} offline={offline} watchCount={watchlist.length} onScan={startScan} />
         <main>
           <Notices status={status} offline={offline} error={error} onDismiss={() => setError(null)} />
-          {tab === 'scanner' && <ScannerTab scan={scan} status={status} onScan={startScan} {...shared} />}
-          {tab === 'watchlist' && <WatchlistTab scan={scan} {...shared} />}
+          {tab === 'scanner' && (
+            <ScannerTab view={view} onView={(next) => setPrefs({ view: next })} scan={scan} quick={quick} status={status} onScan={startScan} {...shared} />
+          )}
+          {tab === 'watchlist' && <WatchlistTab scan={scan} quick={quick} {...shared} />}
           {tab === 'market' && <MarketTab {...shared} />}
           {tab === 'history' && <HistoryTab scanDate={scan?.generatedAt} {...shared} />}
           {tab === 'data' && <DataTab status={status} scan={scan} />}

@@ -2,6 +2,7 @@
 //   data/bars/SYMBOL.json       daily prices and corporate actions
 //   data/scans/DATE.json        that day's scan results
 //   data/market/DATE.json       that day's full market list
+//   data/quick.json             the latest quick scan
 //   data/breadth.json           advances and declines by day
 //   data/watchlist.json, settings.json
 
@@ -74,6 +75,14 @@ export class Store {
 
   putScan(scan) {
     return this.#write(`scans/${scan.date}.json`, scan);
+  }
+
+  getQuick() {
+    return this.#read('quick.json', null);
+  }
+
+  putQuick(result) {
+    return this.#write('quick.json', result);
   }
 
   getMarket(date) {

@@ -7,6 +7,7 @@ import { after, before, test } from 'node:test';
 import { startMockNse } from '../demo/mockNse.js';
 import { loadConfig } from '../server/config.js';
 import { startServer } from '../server/index.js';
+import { hasPriceGap } from '../shared/adjust.js';
 
 let nse;
 let app;
@@ -15,6 +16,9 @@ let dir;
 
 const get = async (url) => (await fetch(base + url)).json();
 const calls = (name) => nse.mock.log.filter((c) => c.name === name).length;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+let firstScan;
+let opened;
 
 before(async () => {
   nse = await startMockNse({ liveAhead: true });
@@ -28,6 +32,50 @@ after(async () => {
   app.server.close();
   app.server.closeAllConnections();
   await rm(dir, { recursive: true, force: true });
+});
+
+test('shows results while the first scan is still running', async () => {
+  // Hold the scan after three stocks so there is a moment to look at it.
+  const analyze = app.scanner.analyzeSymbol.bind(app.scanner);
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  let started = 0;
+  app.scanner.analyzeSymbol = async (...args) => {
+    if (++started > 3) await held;
+    return analyze(...args);
+  };
+
+  app.scanner.start();
+  while ((app.scanner.partial?.stocks.length ?? 0) < 3) await sleep(10);
+  const early = (await get('/api/scan/latest')).scan;
+  assert.equal(early.partial, true);
+  assert.equal(early.stocks.length, 3);
+  opened = early.stocks[0].symbol;
+  const detail = await get(`/api/stock/${opened}`);
+  assert.equal(detail.live, true, 'the live candle is there before the scan is saved');
+
+  release();
+  await app.scanner.current;
+  app.scanner.analyzeSymbol = analyze;
+  assert.equal(app.scanner.progress.error, null);
+  const { scan } = await get('/api/scan/latest');
+  assert.equal(scan.partial, undefined);
+  assert.ok(scan.stocks.length > 3);
+  firstScan = scan;
+});
+
+test('asks for little: four pages of history, and corporate actions only where prices jump', async () => {
+  const history = nse.mock.log.filter((c) => c.name === 'get_stock_history');
+  const pages = new Map();
+  for (const { args } of history) pages.set(args.symbol, (pages.get(args.symbol) ?? 0) + 1);
+  assert.equal(Math.max(...pages.values()), 4);
+  const asked = nse.mock.log.filter((c) => c.name === 'get_corporate_actions').map((c) => c.args.symbol);
+  assert.ok(asked.includes('DEMOAUTO') && asked.includes('DEMOENERGY'), 'the split and the bonus are looked up');
+  assert.ok(asked.length < pages.size / 4, `only a few stocks are looked up, not ${asked.length} of ${pages.size}`);
+  for (const symbol of asked) {
+    // Apart from the stock whose detail view was opened above, each one has a jump in its prices.
+    if (symbol !== opened) assert.ok(hasPriceGap((await app.store.getSymbol(symbol)).bars), symbol);
+  }
 });
 
 test('scans the market and saves the result', async () => {
@@ -49,6 +97,45 @@ test('the second scan reuses saved history', async () => {
   app.scanner.start();
   await app.scanner.current;
   assert.equal(calls('get_stock_history'), before);
+});
+
+test('the next day costs one request per 50 stocks and gives the same answer', async () => {
+  // Put every saved history back to how it looked the day before.
+  const symbols = await app.store.symbols();
+  for (const symbol of symbols) {
+    const record = await app.store.getSymbol(symbol);
+    record.bars.pop();
+    record.checked = record.bars.at(-1).date;
+    await app.store.putSymbol(symbol, record);
+  }
+  const history = calls('get_stock_history');
+  app.scanner.start();
+  await app.scanner.current;
+  assert.equal(calls('get_bulk_quote'), 1);
+  assert.equal(calls('get_stock_history'), history + 1, 'one ordinary download to check the quick ones against');
+  const { scan } = await get('/api/scan/latest');
+  assert.deepEqual(scan.stocks, firstScan.stocks);
+});
+
+test('falls back to stock-by-stock downloads if the quick update fails', async () => {
+  const symbols = await app.store.symbols();
+  for (const symbol of symbols) {
+    const record = await app.store.getSymbol(symbol);
+    record.bars.pop();
+    record.checked = record.bars.at(-1).date;
+    await app.store.putSymbol(symbol, record);
+  }
+  const bulk = app.nse.bulkQuotes;
+  app.nse.bulkQuotes = async () => {
+    throw new Error('not available');
+  };
+  const history = calls('get_stock_history');
+  app.scanner.start();
+  await app.scanner.current;
+  app.nse.bulkQuotes = bulk;
+  assert.ok(calls('get_stock_history') >= history + firstScan.stocks.length);
+  const { scan } = await get('/api/scan/latest');
+  assert.deepEqual(scan.stocks, firstScan.stocks);
 });
 
 test('reconnects when NSE drops the session', async () => {

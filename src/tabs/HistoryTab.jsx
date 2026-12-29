@@ -46,7 +46,7 @@ export default function HistoryTab({ scanDate, onOpen }) {
     <div className="page wide">
       <h1>History</h1>
       <p className="lede">
-        Every scan is saved. A signal is a close above a 20-day, 50-day or 52-week high on at least 1.5 times average volume.
+        Every full scan is saved. A signal is a close above a 20-day, 50-day or 52-week high on at least 1.5 times average volume.
         Moves run from that close to the latest saved close, without trading costs.
       </p>
       {error && <p className="notice problem">{error}</p>}

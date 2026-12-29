@@ -4,7 +4,7 @@ import { buildArgs, normalizeActions, normalizeBars, normalizeQuote, turnoverCr 
 import { liveBar, prefilter, cleanSettings } from '../server/scanner.js';
 import { parseToolResult } from '../server/mcpClient.js';
 import { toIsoDate, istDate } from '../server/dates.js';
-import { adjustBars, shareMultiplier } from '../shared/adjust.js';
+import { adjustBars, hasPriceGap, shareMultiplier } from '../shared/adjust.js';
 import { analyze } from '../shared/breakout.js';
 
 const bar = (i, close, extra = {}) => ({
@@ -41,6 +41,13 @@ test('splits and bonuses are adjusted whichever way the factor is quoted', () =>
   }
   assert.equal(shareMultiplier({ type: 'BONUS', purpose: 'Bonus 2:1' }).toFixed(4), '0.3333');
   assert.equal(shareMultiplier({ type: 'DIVIDEND', purpose: 'Dividend Rs 5', factor: 0.98 }), null);
+});
+
+test('only a jump from one close to the next open calls for a split or bonus check', () => {
+  assert.equal(hasPriceGap([bar(0, 100), bar(1, 108), bar(2, 101)]), true, 'a gap down to 101 after 108');
+  assert.equal(hasPriceGap([bar(0, 110), bar(1, 100)]), true, 'a 1:10 bonus');
+  assert.equal(hasPriceGap([bar(0, 100), bar(1, 97), bar(2, 100)]), false);
+  assert.equal(hasPriceGap([bar(0, 100)]), false);
 });
 
 test('an already adjusted series is left alone', () => {

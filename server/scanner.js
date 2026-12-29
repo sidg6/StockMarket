@@ -1,4 +1,4 @@
-import { adjustBars } from '../shared/adjust.js';
+import { adjustBars, hasPriceGap } from '../shared/adjust.js';
 import { analyze, MIN_SESSIONS, SYMBOL_RE } from '../shared/breakout.js';
 import { daysBetween, monthsBefore, todayIst } from './dates.js';
 import { recentSignalSymbols } from './history.js';
@@ -44,6 +44,21 @@ export function prefilter(quotes, settings, { fromLeaders = false } = {}) {
     .map(({ q }) => q);
 }
 
+/** One row of the quick scan: only what the live market list says about a stock today. */
+export function quickRow(q) {
+  return {
+    symbol: q.symbol,
+    series: q.series,
+    close: q.ltp,
+    changePct: q.changePct,
+    volume: q.volume,
+    turnoverCr: q.valueCr,
+    high52: q.high52,
+    from52wHighPct: q.high52 ? (q.ltp / q.high52 - 1) * 100 : null,
+    newHigh: Boolean(q.high52 && q.high >= q.high52), // today's high is the highest of the year
+  };
+}
+
 /** Today's candle from the live snapshot, only if it is a later session than the stored history. */
 export function liveBar(quote, last) {
   if (!quote?.date || !last || quote.date <= last.date) return null;
@@ -65,8 +80,14 @@ export function liveBar(quote, last) {
   };
 }
 
+const duration = (ms) => (ms < 60000 ? `${Math.round(ms / 1000)} s` : `${Math.floor(ms / 60000)} min ${Math.round((ms % 60000) / 1000)} s`);
+const idle = { phase: '', done: 0, total: 0, secondsLeft: null, error: null, finishedAt: null };
+
 export class Scanner {
-  progress = { running: false, phase: '', done: 0, total: 0, error: null, finishedAt: null };
+  progress = { running: false, ...idle };
+  partial = null; // the scan in progress, so results can be shown before it finishes
+  quotes = new Map(); // live quotes used by the scan in progress
+  #phaseStarted = 0;
 
   constructor({ nse, store, config }) {
     this.nse = nse;
@@ -75,29 +96,38 @@ export class Scanner {
   }
 
   #phase(phase, done = 0, total = 0) {
-    Object.assign(this.progress, { phase, done, total });
+    if (phase !== this.progress.phase) this.#phaseStarted = Date.now();
+    const secondsLeft = phase === 'Reading price history' && done >= 5
+      ? Math.round(((Date.now() - this.#phaseStarted) / done) * (total - done) / 1000)
+      : null;
+    Object.assign(this.progress, { phase, done, total, secondsLeft });
   }
 
-  /** Starts a scan in the background. Returns false if one is already running. */
-  start(overrides) {
+  /** Starts a 'quick' or 'full' scan in the background. Returns false if one is already running. */
+  start(mode = 'full') {
     if (this.progress.running) return false;
-    this.progress = { running: true, phase: 'Starting', done: 0, total: 0, error: null, finishedAt: null };
-    this.current = this.run(overrides)
+    this.progress = { running: true, ...idle, mode, phase: 'Starting' };
+    const started = Date.now();
+    const before = { ...this.nse.stats };
+    this.current = (mode === 'quick' ? this.runQuick() : this.run())
       .catch((err) => {
         this.progress.error = err.message;
         console.error(`Scan failed: ${err.message}`);
       })
       .finally(() => {
+        this.partial = null;
         this.progress.running = false;
         this.progress.finishedAt = new Date().toISOString();
+        const requests = this.nse.stats.requests - before.requests;
+        const each = requests ? (this.nse.stats.ms - before.ms) / requests / 1000 : 0;
+        console.log(`Scan took ${duration(Date.now() - started)}: ${requests} requests to NSE, ${each.toFixed(1)} s each on average.`);
       });
     return true;
   }
 
-  async run(overrides = {}) {
-    const settings = cleanSettings({ ...(await this.store.getSettings()), ...overrides });
+  /** The latest trading day and today's prices for the whole market. */
+  async #readMarket() {
     const warnings = [];
-
     this.#phase('Checking the latest trading day');
     const breadth = await this.nse.breadth();
     await this.store.putBreadth(breadth);
@@ -118,7 +148,32 @@ export class Scanner {
       warnings.push('Scanned only the day’s top stocks by value and gain, from end-of-day data.');
       quotes = await this.nse.leaders(tradingDate);
     }
+    this.quotes = new Map(quotes.map((q) => [q.symbol, q]));
+    return { tradingDate, quotes, fromLeaders, warnings };
+  }
 
+  /** A first look from the market list alone. No price history, so no requests for each stock. */
+  async runQuick() {
+    const settings = cleanSettings(await this.store.getSettings());
+    const { tradingDate, quotes, fromLeaders, warnings } = await this.#readMarket();
+
+    // Every likely stock is listed: with nothing to download for each, there is no need to cap the number.
+    const likely = prefilter(quotes, { ...settings, maxCandidates: Infinity }, { fromLeaders });
+    const always = [...settings.extraSymbols, ...(await this.store.getWatchlist())].map((s) => this.quotes.get(s)).filter(Boolean);
+    const stocks = [...new Set([...likely, ...always])].map(quickRow);
+    if (!stocks.length) throw new Error('No stock passed the first filter. Loosen the scan settings on the Data tab.');
+    if (!stocks.some((s) => s.high52)) warnings.push('NSE’s list did not include 52-week highs, so only the day’s change is shown.');
+
+    const date = quotes.reduce((max, q) => (q.date > max ? q.date : max), tradingDate);
+    const result = { date, tradingDate, generatedAt: new Date().toISOString(), universeSize: quotes.length, settings, warnings, stocks };
+    await this.store.putQuick(result);
+    if (!fromLeaders) await this.store.putMarket(date, quotes);
+    return result;
+  }
+
+  async run() {
+    const settings = cleanSettings(await this.store.getSettings());
+    const { tradingDate, quotes, fromLeaders, warnings } = await this.#readMarket();
     const candidates = prefilter(quotes, settings, { fromLeaders });
     const symbols = [...new Set([
       ...candidates.map((q) => q.symbol),
@@ -126,16 +181,40 @@ export class Scanner {
       ...(await this.store.getWatchlist()),
       ...(await recentSignalSymbols(this.store)),
     ])];
-    const quoteOf = new Map(quotes.map((q) => [q.symbol, q]));
+    this.#phase('Updating saved price history');
+    await this.topUp(symbols, tradingDate).catch((err) => {
+      console.warn(`Quick update unavailable (${err.message}). Downloading stock by stock instead.`);
+    });
 
     const errors = [];
+    // Filled in as stocks are analysed. Candidates come first in likeliest-first order.
+    const partial = {
+      partial: true,
+      date: tradingDate,
+      tradingDate,
+      generatedAt: new Date().toISOString(),
+      intraday: false,
+      universeSize: quotes.length,
+      settings,
+      warnings,
+      errors,
+      failed: 0,
+      stocks: [],
+    };
+    this.partial = partial;
+
     let done = 0;
     this.#phase('Reading price history', 0, symbols.length);
     const results = await mapLimit(symbols, this.config.concurrency, async (symbol) => {
       try {
-        return await this.analyzeSymbol(symbol, tradingDate, quoteOf.get(symbol));
+        const stock = await this.analyzeSymbol(symbol, tradingDate, this.quotes.get(symbol));
+        partial.stocks.push(stock);
+        if (stock.date > partial.date) partial.date = stock.date;
+        partial.intraday ||= stock.live;
+        return stock;
       } catch (err) {
         errors.push({ symbol, message: err.message });
+        partial.failed = errors.length;
         return null;
       } finally {
         this.#phase('Reading price history', ++done, symbols.length);
@@ -146,12 +225,12 @@ export class Scanner {
     if (!stocks.length) {
       throw new Error(errors.length ? `No stock could be analysed. ${errors[0].symbol}: ${errors[0].message}` : 'No stock passed the first filter. Loosen the scan settings on the Data tab.');
     }
-    const date = stocks.reduce((max, s) => (s.date > max ? s.date : max), tradingDate);
+    const { date, intraday } = partial;
     const snapshot = {
       date,
       tradingDate,
       generatedAt: new Date().toISOString(),
-      intraday: stocks.some((s) => s.live),
+      intraday,
       universeSize: quotes.length,
       settings,
       warnings,
@@ -165,26 +244,30 @@ export class Scanner {
   }
 
   /** Stored history for a symbol, topped up with only what is missing. */
-  async loadSymbol(symbol, tradingDate) {
+  async loadSymbol(symbol, tradingDate, { wantActions = false } = {}) {
     const record = (await this.store.getSymbol(symbol)) ?? { symbol, bars: [], actions: [], actionsAt: null, checked: null };
-    let fresh = [];
+    let newGap = false;
+    let changed = false;
 
     if (record.checked !== tradingDate) {
       const last = record.bars.at(-1);
       if (!last || last.date < tradingDate) {
-        const since = last?.date ?? monthsBefore(tradingDate, this.config.historyMonths);
-        fresh = await this.nse.history(symbol, { since });
+        // A first download is complete once it is within two weeks of the target date.
+        const range = last
+          ? { since: last.date }
+          : { since: monthsBefore(tradingDate, this.config.historyMonths), slackDays: 14 };
+        const fresh = await this.nse.history(symbol, range);
         const merged = new Map([...record.bars, ...fresh].map((b) => [b.date, b]));
         record.bars = [...merged.values()].sort((a, b) => a.date.localeCompare(b.date));
+        newGap = Boolean(last) && hasPriceGap(record.bars.filter((b) => b.date >= last.date));
       }
       record.checked = tradingDate;
-    } else if (record.actionsAt) {
-      return record;
+      changed = true;
     }
 
-    const sharpFall = fresh.some((b, i) => i > 0 && b.close / fresh[i - 1].close < 0.88);
-    const stale = !record.actionsAt || daysBetween(record.actionsAt, todayIst()) >= 7;
-    if (stale || sharpFall) {
+    // Splits and bonuses only matter where the price jumps, so most stocks never need this request.
+    const due = !record.actionsAt || daysBetween(record.actionsAt, todayIst()) >= 7;
+    if (newGap || (due && (wantActions || hasPriceGap(record.bars)))) {
       try {
         record.actions = await this.nse.corporateActions(symbol);
         record.actionsAt = todayIst();
@@ -192,16 +275,57 @@ export class Scanner {
         record.actionsAt = null;
         console.warn(`Corporate actions for ${symbol}: ${err.message}`);
       }
+      changed = true;
     }
-    await this.store.putSymbol(symbol, record);
+    if (changed) await this.store.putSymbol(symbol, record);
     return record;
+  }
+
+  /**
+   * After the first scan most saved histories are only one day behind, and NSE can give
+   * that day for 50 stocks in one request. Anything that doesn't line up is left alone,
+   * to be downloaded stock by stock as usual.
+   */
+  async topUp(symbols, tradingDate) {
+    const behind = [];
+    for (const symbol of symbols) {
+      const record = await this.store.getSymbol(symbol);
+      if (record?.bars.length && record.checked !== tradingDate && record.bars.at(-1).date < tradingDate) behind.push(record);
+    }
+    if (behind.length < 10) return;
+
+    // One ordinary download shows which day came before this one, and checks the quotes against it.
+    const probe = await this.loadSymbol(behind[0].symbol, tradingDate);
+    const [previous, latest] = probe.bars.slice(-2);
+    if (latest?.date !== tradingDate) return;
+    const ready = behind.slice(1).filter((r) => r.bars.at(-1).date === previous.date);
+    const quotes = await this.nse.bulkQuotes([probe.symbol, ...ready.map((r) => r.symbol)]);
+
+    const check = quotes.get(probe.symbol);
+    const agrees = check?.date === tradingDate
+      && Math.abs(check.close / latest.close - 1) <= 0.001
+      && Math.abs(check.volume / latest.volume - 1) <= 0.01;
+    if (!agrees) return;
+
+    for (const record of ready) {
+      const last = record.bars.at(-1);
+      const q = quotes.get(record.symbol);
+      const usable = q?.date === tradingDate
+        && Math.abs(q.prevClose / last.close - 1) <= 0.001 // proves no day is missing in between
+        && q.open > 0 && q.low > 0 && q.high >= q.low && q.close > 0 && q.volume > 0
+        && !hasPriceGap([last, q]); // a split or bonus day goes the long way round
+      if (!usable) continue;
+      record.bars.push({ ...q, value: null });
+      record.checked = tradingDate;
+      await this.store.putSymbol(record.symbol, record);
+    }
   }
 
   /** History plus today's live candle, adjusted for splits and bonuses. */
   series(record, quote) {
     const live = liveBar(quote, record.bars.at(-1));
     const result = adjustBars(live ? [...record.bars, live] : record.bars, record.actions);
-    if (!record.actionsAt) result.warnings.push('Splits and bonuses could not be checked for this stock.');
+    if (!record.actionsAt && hasPriceGap(record.bars)) result.warnings.push('Splits and bonuses could not be checked for this stock.');
     return { ...result, live: Boolean(live) };
   }
 

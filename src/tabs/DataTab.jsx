@@ -7,7 +7,7 @@ const FIELDS = [
   ['minTurnoverCr', 'Minimum turnover (₹ Cr)', 'Skips stocks that are hard to buy and sell.'],
   ['near52wPct', 'Within this % of the 52-week high', 'Stocks this close get their history checked.'],
   ['minDayGainPct', 'Or up at least this % today', 'Strong movers are checked too.'],
-  ['maxCandidates', 'Most stocks to check per scan', 'More finds more, and takes longer.'],
+  ['maxCandidates', 'Most stocks in a full scan', 'More finds more, and takes longer.'],
 ];
 
 function Settings() {
@@ -92,7 +92,7 @@ export default function DataTab({ status, scan }) {
         {!status?.preview && (
           <p className="button-row">
             <a className="btn" href="/api/export" download>Download all data (JSON)</a>
-            {scan && <a className="btn" href="/api/export?type=csv" download>Download latest scan (CSV)</a>}
+            {scan && !scan.partial && <a className="btn" href="/api/export?type=csv" download>Download latest full scan (CSV)</a>}
           </p>
         )}
       </section>

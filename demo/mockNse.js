@@ -132,6 +132,7 @@ const TOOLS = {
     tool('get_top_by_volume', { date: text, n: int, sortBy: { type: 'string', enum: ['volume', 'value'] } }),
     tool('get_top_movers', { date: text, n: int, direction: { type: 'string', enum: ['gain', 'loss'] } }),
     tool('search_symbols', { query: text }),
+    tool('get_bulk_quote', { symbols: { type: 'array', items: text } }),
   ],
   live: [
     tool('cm_get_equity_stocks', { limit: int, symbolFilter: text }),
@@ -200,6 +201,12 @@ export function createHandlers({ liveAhead = false, market = makeMarket() } = {}
       const q = query.toUpperCase();
       const results = stocks.filter((s) => s.symbol.includes(q)).map((s) => ({ symbol: s.symbol, last_close: eodBars(s).at(-1).close, last_date: eodDate }));
       return { count: results.length, results };
+    },
+    get_bulk_quote({ symbols }) {
+      return { quotes: symbols.slice(0, 50).map(find).filter(Boolean).map((s) => {
+        const { turnover, ...row } = eodRow(s);
+        return row;
+      }) };
     },
     cm_get_equity_stocks({ limit, symbolFilter }) {
       const rows = stocks.filter((s) => s.symbol.startsWith(symbolFilter)).slice(0, limit || 100).map(quote);
