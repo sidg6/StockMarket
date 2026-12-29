@@ -95,6 +95,13 @@ if (up.eod) {
     need(bars.length > 80, `only ${bars.length} days over three pages, so paging is not working`);
     return `${bars.length} days back to ${bars[0].date}`;
   });
+  await check('Quick daily update', async () => {
+    const q = (await nse.bulkQuotes([symbol])).get(symbol);
+    const agrees = lastBar && q?.date === lastBar.date
+      && Math.abs(q.close / lastBar.close - 1) <= 0.001 && Math.abs(q.volume / lastBar.volume - 1) <= 0.01;
+    need(agrees, `does not match the price history, so scans will download stock by stock (slower, still correct): ${JSON.stringify(q ?? null)}`);
+    return `${symbol} ${q.close} on ${q.date}, agrees with history`;
+  });
   await check('Corporate actions', async () => {
     const actions = await nse.corporateActions(symbol);
     const last = actions.at(-1);
@@ -121,8 +128,9 @@ if (up.live) {
     need(q, `${symbol} was not in the reply (${rows.length} rows)`);
     need(rows.every((r) => r.symbol.startsWith(prefix)), 'the symbol filter is ignored, so a scan would miss stocks');
     need(q.volume > 0 && q.valueCr > 0 && q.date, `volume, turnover or date is missing: ${JSON.stringify(q)}`);
+    need(q.high52, `the 52-week high is missing, so the quick scan cannot show new highs: ${JSON.stringify(q)}`);
     const agrees = lastBar && (q.date === lastBar.date ? Math.abs(q.ltp / lastBar.close - 1) < 0.01 : Math.abs(q.prevClose / lastBar.close - 1) < 0.01);
-    return `${symbol} ${q.ltp} on ${q.date}, turnover ₹${q.valueCr.toFixed(0)} Cr, 52-week high ${q.high52 ?? 'missing'}${lastBar ? (agrees ? ', agrees with history' : ', does NOT line up with history (check it)') : ''}`;
+    return `${symbol} ${q.ltp} on ${q.date}, turnover ₹${q.valueCr.toFixed(0)} Cr, 52-week high ${q.high52}${lastBar ? (agrees ? ', agrees with history' : ', does NOT line up with history (check it)') : ''}`;
   });
   await check('Gainers and losers', async () => {
     const m = await nse.movers(5);

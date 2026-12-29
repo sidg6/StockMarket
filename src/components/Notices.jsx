@@ -1,3 +1,5 @@
+import { timeLeft } from '../format.js';
+
 export default function Notices({ status, offline, error, onDismiss }) {
   const scan = status?.scan;
   return (
@@ -22,7 +24,11 @@ export default function Notices({ status, offline, error, onDismiss }) {
       )}
       {scan?.running && (
         <div className="progress" role="status">
-          <span>{scan.phase}{scan.total > 0 && `, ${scan.done} of ${scan.total}`}</span>
+          <span>
+            {scan.phase}
+            {scan.total > 0 && `, ${scan.done} of ${scan.total}`}
+            {scan.secondsLeft != null && `, ${timeLeft(scan.secondsLeft)}`}
+          </span>
           <progress max={scan.total || undefined} value={scan.total ? scan.done : undefined} />
         </div>
       )}

@@ -5,6 +5,7 @@ const paise = number(2);
 export const price = (v) => (v == null ? '–' : `₹${paise.format(v)}`);
 export const count = (v) => (v == null ? '–' : whole.format(v));
 export const plural = (n, one, many = `${one}s`) => (n === 1 ? one : many);
+export const timeLeft = (seconds) => (seconds < 60 ? 'less than a minute left' : `about ${Math.round(seconds / 60)} min left`);
 export const pct = (v, digits = 2) => (v == null ? '–' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(digits)}%`);
 export const times = (v) => (v == null ? '–' : `${v >= 10 ? Math.round(v) : v.toFixed(1)}×`);
 export const crore = (v) => (v == null ? '–' : `₹${v >= 100 ? whole.format(v) : v.toFixed(1)} Cr`);
@@ -25,3 +26,7 @@ export const day = (iso) => (iso ? dayMonth.format(asDate(iso)) : '–');
 export const fullDay = (iso) => (iso ? full.format(asDate(iso)) : '–');
 export const month = (iso) => monthOnly.format(asDate(iso));
 export const tone = (v) => (v > 0 ? 'up' : v < 0 ? 'down' : '');
+
+// A moment in the viewer's own time zone, such as 10:05 am.
+const timeOfDay = new Intl.DateTimeFormat('en-IN', { hour: 'numeric', minute: '2-digit' });
+export const clock = (stamp) => timeOfDay.format(new Date(stamp));

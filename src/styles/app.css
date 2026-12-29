@@ -26,6 +26,10 @@ main { padding: 20px 24px 64px; }
 .progress progress { width: 100%; height: 6px; accent-color: var(--accent); }
 
 /* Scanner */
+.mode-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-bottom: 14px; }
+.mode-bar .segmented { margin: 0; }
+.mode-bar p { flex: 1 1 260px; margin: 0; }
+.limits { display: grid; grid-template-columns: repeat(3, minmax(0, 170px)); gap: 10px; margin-bottom: 10px; }
 .scanner { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 28px; align-items: start; }
 .filter-panel { position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow: auto; padding: 2px 6px 2px 2px; }
 .sheet-head, .sheet-backdrop { display: none; }

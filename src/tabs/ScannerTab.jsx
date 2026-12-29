@@ -4,8 +4,29 @@ import FilterPanel from '../components/FilterPanel.jsx';
 import { activeCount, applyFilters, DEFAULT_FILTERS, presetFilters, PRESETS, sameFilters, SORTS, sortStocks } from '../filters.js';
 import { count, fullDay, plural } from '../format.js';
 import { useStoredState } from '../hooks.js';
+import QuickScan from './QuickScan.jsx';
 
-export default function ScannerTab({ scan, status, onScan, watched, onToggleWatch, onOpen }) {
+const ABOUT = {
+  quick: 'Today’s prices only, ready in seconds. Open a stock to load its year and see its volume surge, 20 and 50-day ceilings and score.',
+  full: 'A year of prices for the likeliest stocks, with volume surge, 20 and 50-day breakouts and scores.',
+};
+
+export default function ScannerTab({ view, onView, scan, quick, ...rest }) {
+  return (
+    <>
+      <div className="mode-bar">
+        <div className="segmented" role="group" aria-label="Kind of scan">
+          <button type="button" aria-pressed={view === 'quick'} onClick={() => onView('quick')}>Quick scan</button>
+          <button type="button" aria-pressed={view === 'full'} onClick={() => onView('full')}>Full scan</button>
+        </div>
+        <p className="fine">{ABOUT[view]}</p>
+      </div>
+      {view === 'quick' ? <QuickScan scan={quick} {...rest} /> : <FullScan scan={scan} {...rest} />}
+    </>
+  );
+}
+
+function FullScan({ scan, status, onScan, watched, onToggleWatch, onOpen }) {
   const [filters, setFilters] = useStoredState('desk.filters', DEFAULT_FILTERS);
   const [sort, setSort] = useStoredState('desk.sort', { key: 'score', dir: 'desc' });
   const [query, setQuery] = useState('');
@@ -21,13 +42,13 @@ export default function ScannerTab({ scan, status, onScan, watched, onToggleWatc
   );
 
   if (scan === undefined) return <p className="loading">Loading the last scan.</p>;
+  const running = Boolean(status?.scan.running);
   if (!scan) {
-    const running = status?.scan.running;
     return (
       <div className="empty">
-        <h1>{running ? 'The first scan is running' : 'No scan saved yet'}</h1>
-        <p>A scan reads the whole NSE equity list, then price history for the likeliest candidates. The first one takes several minutes. Later scans only fetch new days.</p>
-        {!running && <button type="button" className="btn primary" onClick={onScan}>Scan market</button>}
+        <h1>{running ? 'A scan is running' : 'No full scan yet'}</h1>
+        <p>A full scan reads the whole NSE equity list, then price history for the likeliest candidates. Stocks appear here as they are analysed. The first one takes several minutes; later ones only fetch new days.</p>
+        {!running && <button type="button" className="btn primary" onClick={onScan}>Run full scan</button>}
       </div>
     );
   }
@@ -80,6 +101,11 @@ export default function ScannerTab({ scan, status, onScan, watched, onToggleWatc
           </button>
         </div>
 
+        {scan.partial && (
+          <p className="notice">
+            {running ? 'Still scanning. The list is filling up, likeliest stocks first.' : 'The scan did not finish, so this list is incomplete.'}
+          </p>
+        )}
         <p className="summary" aria-live="polite">
           <strong>{results.length}</strong> of {scan.stocks.length} analysed stocks match. Prices are from {fullDay(scan.date)},{' '}
           {scan.intraday ? 'during market hours' : 'end of day'}. The scan looked through {count(scan.universeSize)} stocks first.

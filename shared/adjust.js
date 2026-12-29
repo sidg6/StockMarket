@@ -23,6 +23,18 @@ export function shareMultiplier(action) {
   return /consolidat/i.test(text) ? Math.max(f, 1 / f) : Math.min(f, 1 / f);
 }
 
+/**
+ * A split or bonus shows up as a jump from one day's close to the next day's open.
+ * Where there is no jump there is nothing to adjust, so NSE does not need to be asked.
+ */
+export function hasPriceGap(bars) {
+  return bars.some((bar, i) => {
+    if (i === 0) return false;
+    const ratio = (bar.open || bar.close) / bars[i - 1].close;
+    return ratio < 0.95 || ratio > 1.3;
+  });
+}
+
 export function adjustBars(bars, actions = []) {
   const out = bars.map((b) => ({ ...b }));
   const events = new Map();

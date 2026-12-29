@@ -94,7 +94,11 @@ function Body({ data, demo }) {
       {data.adjusted.length > 0 && (
         <p className="fine">Older prices are adjusted for {data.adjusted.map((a) => `${a.purpose} (${fullDay(a.exDate)})`).join('; ')}.</p>
       )}
-      {data.actions.length === 0 ? <p className="fine">NSE lists no corporate actions in the last 5 years.</p> : (
+      {data.actions.length === 0 ? (
+        <p className="fine">
+          {data.actionsKnown === false ? "Couldn't load these from NSE just now." : 'NSE lists no corporate actions in the last 5 years.'}
+        </p>
+      ) : (
         <table className="plain">
           <thead><tr><th>Ex-date</th><th>Action</th></tr></thead>
           <tbody>

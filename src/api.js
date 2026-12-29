@@ -14,7 +14,8 @@ const symbolPath = (symbol) => encodeURIComponent(symbol);
 export const api = {
   status: () => request('/api/status'),
   latestScan: () => request('/api/scan/latest'),
-  startScan: () => request('/api/scan', { method: 'POST' }),
+  latestQuick: () => request('/api/quick/latest'),
+  startScan: (mode) => request('/api/scan', { method: 'POST', body: { mode } }),
   stock: (symbol) => request(`/api/stock/${symbolPath(symbol)}`),
   market: () => request('/api/market'),
   search: (q) => request(`/api/search?q=${encodeURIComponent(q)}`),

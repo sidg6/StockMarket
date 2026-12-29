@@ -14,6 +14,7 @@ const ALIASES = {
   date: ['trade_date', 'as_of_date'],
   count: ['n', 'limit', 'top_n'],
   symbolFilter: ['symbol_filter', 'prefix', 'filter'],
+  symbols: ['symbol_list', 'symbolList'],
   sortBy: ['sort_by', 'by', 'metric'],
   direction: ['type', 'mover_type'],
   query: ['q', 'keyword', 'search'],
@@ -159,6 +160,8 @@ export const normalizeBreadth = (p) => ({
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 
 export class NseData {
+  stats = { requests: 0, ms: 0 }; // for the timing line printed after a scan
+
   constructor({ eod, live, limit }) {
     this.clients = { eod, live };
     this.limit = limit;
@@ -170,7 +173,13 @@ export class NseData {
       this.limit(async () => {
         const tool = (await client.listTools()).find((t) => t.name === name);
         if (!tool) throw new McpError(`NSE no longer lists the tool "${name}"`);
-        return client.callTool(name, buildArgs(tool, wanted));
+        const started = Date.now();
+        try {
+          return await client.callTool(name, buildArgs(tool, wanted));
+        } finally {
+          this.stats.requests++;
+          this.stats.ms += Date.now() - started;
+        }
       }),
     );
   }
@@ -225,8 +234,12 @@ export class NseData {
     return [...new Map(rows.map((r) => [r.symbol, r])).values()];
   }
 
-  /** Daily bars back to `since`, following NSE's three-month pages. */
-  async history(symbol, { since, maxPages = 8 } = {}) {
+  /**
+   * Daily bars back to `since`, following NSE's three-month pages.
+   * `slackDays` accepts a result that stops just short, instead of spending a whole page on a few days.
+   */
+  async history(symbol, { since, slackDays = 0, maxPages = 8 } = {}) {
+    const goal = since && new Date(Date.parse(since) + slackDays * 86400000).toISOString().slice(0, 10);
     const bars = new Map();
     let endDate = 'today';
     for (let page = 0; page < maxPages; page++) {
@@ -242,10 +255,32 @@ export class NseData {
       for (const bar of rows) bars.set(bar.date, bar);
       if (bars.size === before) break;
       const oldest = rows.reduce((min, b) => (b.date < min ? b.date : min), rows[0].date);
-      if (since && oldest <= since) break;
+      if (goal && oldest <= goal) break;
       endDate = payload.next_end_date ?? dayBefore(oldest);
     }
     return [...bars.values()].sort((a, b) => a.date.localeCompare(b.date));
+  }
+
+  /** The latest end-of-day candle for many stocks, 50 to a request. */
+  async bulkQuotes(symbols) {
+    const groups = [];
+    for (let i = 0; i < symbols.length; i += 50) groups.push(symbols.slice(i, i + 50));
+    const found = new Map();
+    await Promise.all(groups.map(async (group) => {
+      const payload = await this.call('eod', 'get_bulk_quote', { symbols: group });
+      for (const row of findRows(payload, (r) => r.symbol !== undefined)) {
+        found.set(String(row.symbol).toUpperCase(), {
+          date: toIsoDate(pick(row, DATE_KEYS)),
+          open: pickNum(row, ['open', 'openPrice']),
+          high: pickNum(row, ['high', 'highPrice']),
+          low: pickNum(row, ['low', 'lowPrice']),
+          close: pickNum(row, CLOSE_KEYS),
+          prevClose: pickNum(row, ['prev_close', 'prevClose', 'previousClose']),
+          volume: pickNum(row, ['volume', 'totalTradedVolume']),
+        });
+      }
+    }));
+    return found;
   }
 
   async corporateActions(symbol) {
