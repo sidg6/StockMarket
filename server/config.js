@@ -1,7 +1,8 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+// A host that bundles the server may not say where this file is.
+export const ROOT = import.meta.url ? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..') : process.cwd();
 
 export function loadConfig(argv = process.argv.slice(2), env = process.env) {
   const flag = (name) => argv.includes(`--${name}`);

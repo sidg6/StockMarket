@@ -1,6 +1,11 @@
-"$schema" = "https://open-api.netlify.com/netlify.schema.json"
-
+# How Netlify builds and serves the app. See "Put it on Netlify" in README.md.
 [build]
   command = "npm run build"
-  # index.html lives in public/, and build.mjs writes the bundle to public/dist/.
   publish = "public"
+
+[build.environment]
+  NODE_VERSION = "22"
+
+[functions]
+  directory = "netlify/functions"
+  node_bundler = "esbuild"

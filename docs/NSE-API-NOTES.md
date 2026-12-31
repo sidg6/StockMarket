@@ -1,20 +1,25 @@
 # Breakout Desk: project notes
 
-Reference for future work. Written 28 December 2026.
+Reference for future work. Written 28 December 2026, updated 30 December 2026.
 
 ## The request
 
 A custom platform for finding breakout stocks: React, CSS for styling, several tabs and filters,
 responsive, using the APIs at https://www.nseindia.in/nse-mcp, and keeping the data for later.
 
+Added 28 December: bullish and bearish tabs with technical patterns such as double bottom and double
+top. Added 29 December: deploy it on Netlify, with step-by-step instructions.
+
 ## Status
 
-- Built: React front end (Scanner, Watchlist, Market, History, Data tabs), Node server, sample mode.
+- Built: React front end (Scanner, Bullish, Bearish, Watchlist, Market, History, Data tabs), Node
+  server, sample mode.
 - Code: `breakout-desk.zip`, delivered in the chat on 28 December 2026, and updated the same day to
-  make scanning faster, then to add the quick scan. The source is not stored in this project, so
-  attach the newest zip when asking for changes.
-- The sample-data preview shows the first version's screens. It has no live scanning and no quick
-  scan.
+  make scanning faster, then to add the quick scan. Updated 29 December with the Bullish and Bearish
+  tabs, and 30 December to run on Netlify. The source is not stored in this project, so attach the
+  newest zip when asking for changes.
+- The sample-data preview was updated on 29 December with the quick scan and the pattern tabs. It
+  shows made-up stocks and cannot scan.
 - Sample-data preview (private, made-up stocks): https://claude.ai/artifact/5uNVBteJx7t7HGgF2KJKNu
 - Tested against a sample server only. **Never run against NSE's real servers**, because the
   build environment could not reach them. First job on any machine: `node scripts/check-nse.js`.
@@ -132,6 +137,49 @@ opened (28 December 2026). Built as the default on the Scanner tab, with the ful
   show volume surge, 20 or 50-day ceilings or a score, which need history.
 - Saved in `data/quick.json`, apart from full scans, so History only records full scans.
 
+## Chart and candle patterns
+
+The user asked for bullish and bearish tabs with patterns such as double bottom and double top
+(28 December 2026). Built 29 December.
+
+- 11 bullish and 11 bearish: 8 chart patterns and 3 candle patterns each. Catalog and rules in
+  `shared/patterns.js`; README describes them for the user.
+- Prices are handled as logarithms and each bearish rule is its bullish rule on flipped prices, so a
+  rule is written once.
+- Patterns need a year of history, so the tabs read only what is saved and never call NSE by
+  themselves. **Find patterns** downloads history for the 100, 200 or 500 most traded stocks
+  (turnover), which is about 4 requests for each new stock. Most traded, not the breakout filter,
+  so that falling stocks are covered for the bearish side.
+- A pattern is listed as broken out or down (within 15 sessions, 10 for flags), forming, or, for
+  candles, seen in the last 2 sessions. Old and failed shapes are dropped. Stocks with out-of-date
+  history are left out and counted.
+- **Chance matches are common.** On 600 random-walk charts, 38% showed at least one chart pattern
+  (54% before the rules were tightened). The app says so on both tabs. Not back-tested.
+- Tested on made-up shapes (`demo/shapes.js`), one for each pattern, not on real NSE prices. The
+  tolerances may need tuning once real charts are looked at.
+
+## Netlify
+
+Asked on 29 December 2026. Steps are in the README under "Put it on Netlify".
+
+- The local server can't run there (no long-lived process, no lasting disk). `netlify/lib/hosted.js`
+  reuses the same routes and scan code: `functions/api.mjs` answers `/api/*`, `functions/run.mjs` is
+  a background function (15 minute limit) that does one scan and records progress, and storage is
+  Netlify Blobs with strong consistency (`lib/blobStore.js`).
+- Starting a scan takes two calls: `POST /api/scan` books it, `POST /api/run` runs it. This avoids
+  one function calling another, which a private site would refuse.
+- **Keep the site private** (Netlify project visibility; new accounts default to it). NSE's terms
+  rule out redistribution. `edge-functions/password.js` is a fallback: it locks the site when
+  `SITE_PASSWORD` is set. Netlify's own password protection is not on the free plan.
+- **Biggest open risk:** NSE may refuse Netlify's US servers. Its website shows some foreign
+  visitors "not accessible in your region"; whether the MCP servers do the same is unknown. If so:
+  run locally, or change it so a computer in India scans and Netlify only shows the results.
+- Storage is a round trip per record there, so reads of many records run 24 at a time (patterns,
+  top-up, history, download). History, read one by one, could have passed the 60-second limit after
+  some weeks of scans.
+- Tested with a stand-in for Netlify (its own routing, bundled functions, in-memory Blobs, sample
+  NSE server). Never deployed to Netlify itself, and the real `@netlify/blobs` library was not run.
+
 ## Unverified until the first real run
 
 1. Exact argument names and reply fields. `server/nse.js` accepts several spellings.
@@ -141,9 +189,13 @@ opened (28 December 2026). Built as the default on the Scanner tab, with the ful
 4. How long a full scan takes, and whether NSE throttles it.
 5. That `get_bulk_quote` replies as in the table. If it doesn't, the app downloads stock by stock
    and says so in the terminal.
+6. On Netlify: that NSE accepts its servers, that a private project lets the app call its own
+   functions, and how many credits a day of use costs.
 
 ## Ideas for later
 
+- Tune the pattern rules against real charts the user disagrees with, and back-test them.
+- Weekly-chart patterns, from the same saved history.
 - Volume surge in the quick scan at no extra cost, from the market lists saved on earlier days
   (needs about 20 trading days of scans).
 - Sector and index filters, and strength against the Nifty (`get_stock_vs_index`).
@@ -158,3 +210,7 @@ opened (28 December 2026). Built as the default on the Scanner tab, with the ful
 - https://dev.to/bunmaska/nse-mcp-server-setup-urls-and-the-catches-before-you-build-1i1m
 - https://www.marketcalls.in/python/nse-mcp-python-tutorial-build-a-simple-stock-market-ai-agent-with-agno.html
 - https://github.com/shivendra-agarwal/nse-mcp-agents
+- https://docs.netlify.com/build/functions/background-functions/
+- https://docs.netlify.com/build/data-and-storage/netlify-blobs/
+- https://docs.netlify.com/manage/security/secure-access-to-sites/project-visibility/
+- https://docs.netlify.com/manage/billing/billing-for-credit-based-plans/how-credits-work/

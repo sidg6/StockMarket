@@ -1,6 +1,8 @@
 // Looks back at saved scans and measures what happened after each breakout.
 import { adjustBars } from '../shared/adjust.js';
 import { CEILINGS } from '../shared/breakout.js';
+import { mapLimit } from './limiter.js';
+import { STORE_READS } from './store.js';
 
 export const SIGNAL_MIN_VOLUME = 1.5;
 
@@ -20,12 +22,26 @@ export async function recentSignalSymbols(store, days = 20) {
   return [...symbols];
 }
 
-async function outcome(store, stock, scanDate, cache) {
-  if (!cache.has(stock.symbol)) {
-    const record = await store.getSymbol(stock.symbol);
-    cache.set(stock.symbol, record && { raw: record.bars, adjusted: adjustBars(record.bars, record.actions).bars });
-  }
-  const series = cache.get(stock.symbol);
+/** What a saved scan signalled. Only this is kept, because whole scans are large. */
+function signalsIn(date, scan) {
+  const signals = (scan?.stocks ?? []).flatMap((stock) => {
+    const ceiling = signalOf(stock);
+    return ceiling ? [{ stock, ceiling }] : [];
+  });
+  return { date, intraday: scan?.intraday, signals };
+}
+
+/** Saved prices of the stocks signalled, read several at a time: hosted storage takes a round trip for each. */
+async function pricesFor(store, days) {
+  const symbols = [...new Set(days.flatMap((day) => day.signals.map(({ stock }) => stock.symbol)))];
+  const series = await mapLimit(symbols, STORE_READS, async (symbol) => {
+    const record = await store.getSymbol(symbol);
+    return record && { raw: record.bars, adjusted: adjustBars(record.bars, record.actions).bars };
+  });
+  return new Map(symbols.map((symbol, i) => [symbol, series[i]]));
+}
+
+function outcome(series, stock, scanDate) {
   if (!series) return {};
   const at = series.raw.findLastIndex((b) => b.date <= scanDate);
   const last = series.adjusted.at(-1);
@@ -35,27 +51,20 @@ async function outcome(store, stock, scanDate, cache) {
   return { latestClose: last.close, latestDate: last.date, returnPct: (last.close / restated - 1) * 100 };
 }
 
-export async function scanOutcome(store, date, cache = new Map()) {
-  const scan = await store.getScan(date);
-  if (!scan) return null;
-  const rows = [];
-  for (const stock of scan.stocks) {
-    const ceiling = signalOf(stock);
-    if (!ceiling) continue;
-    rows.push({
-      symbol: stock.symbol,
-      ceiling: ceiling.label,
-      volRatio: stock.volRatio,
-      score: stock.score,
-      signalClose: stock.close,
-      ...(await outcome(store, stock, date, cache)),
-    });
-  }
+function measure({ date, intraday, signals }, prices) {
+  const rows = signals.map(({ stock, ceiling }) => ({
+    symbol: stock.symbol,
+    ceiling: ceiling.label,
+    volRatio: stock.volRatio,
+    score: stock.score,
+    signalClose: stock.close,
+    ...outcome(prices.get(stock.symbol), stock, date),
+  }));
   const returns = rows.map((r) => r.returnPct).filter((v) => v != null).sort((a, b) => a - b);
   const mid = returns.length >> 1;
   return {
     date,
-    intraday: scan.intraday,
+    intraday,
     signals: rows.length,
     measured: returns.length,
     rising: returns.filter((v) => v > 0).length,
@@ -64,12 +73,19 @@ export async function scanOutcome(store, date, cache = new Map()) {
   };
 }
 
+export async function scanOutcome(store, date) {
+  const scan = await store.getScan(date);
+  if (!scan) return null;
+  const day = signalsIn(date, scan);
+  return measure(day, await pricesFor(store, [day]));
+}
+
 export async function historySummary(store, limit = 60) {
-  const cache = new Map();
-  const out = [];
-  for (const date of (await store.scanDates()).slice(0, limit)) {
-    const { rows, ...summary } = await scanOutcome(store, date, cache);
-    out.push(summary);
-  }
-  return out;
+  const dates = (await store.scanDates()).slice(0, limit);
+  const days = await mapLimit(dates, STORE_READS, async (date) => signalsIn(date, await store.getScan(date)));
+  const prices = await pricesFor(store, days);
+  return days.map((day) => {
+    const { rows, ...summary } = measure(day, prices);
+    return summary;
+  });
 }

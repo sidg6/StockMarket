@@ -7,7 +7,6 @@
   "engines": {
     "node": ">=18.18"
   },
-  "main": "server/index.js",
   "scripts": {
     "start": "node server/index.js",
     "demo": "node server/index.js --demo",
@@ -17,6 +16,7 @@
     "test": "node --test"
   },
   "dependencies": {
+    "@netlify/blobs": "^10.0.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
   },

@@ -1,7 +1,7 @@
 # Breakout Desk
 
-A breakout stock scanner for NSE, for your own use. React and plain CSS in the browser, a small
-Node server behind it, and data from NSE's MCP servers. It saves everything it fetches.
+A breakout and chart pattern scanner for NSE, for your own use. React and plain CSS in the browser,
+a small Node server behind it, and data from NSE's MCP servers. It saves everything it fetches.
 
 **Not yet run against NSE's real servers.** It was built and tested against a sample server that
 copies NSE's published tools. Run the check in step 2 before you rely on it.
@@ -30,6 +30,7 @@ You need Node.js 18.18 or newer. The front end is already built, so there is not
    Open http://localhost:8787 and press **Scan market**. This runs a **quick scan**: today's prices
    for the whole market, in seconds. Tap a stock to load its year of prices. For volume surge, 20 and
    50-day breakouts and scores across many stocks, switch to **Full scan** on the Scanner tab.
+   For chart patterns, open the **Bullish** or **Bearish** tab and press **Find patterns**.
 
 Scan after about 7 pm India time, when the day's volume is final. A scan during market hours
 works, but volume covers only part of the day, and the app says so.
@@ -46,6 +47,50 @@ sign-in, so anyone on that network can open it too. Don't do this on public Wi-F
     node server/index.js --auto-scan
 
 Runs a full scan every weekday after 7 pm India time, as long as the app is running.
+
+## Put it on Netlify
+
+Netlify can't run the local server, so this copy of the app works differently there: the screen is
+served as plain files, two functions in `netlify/` do the server's work, and data is kept in Netlify
+Blobs. A site starts empty; your local `data/` folder is not uploaded.
+
+**Not yet tried on Netlify itself.** It was tested against an imitation of it, with sample data.
+
+You need a free [Netlify](https://www.netlify.com) account and Node.js 22.13 or newer.
+
+1. Unzip, and open a terminal in the `breakout-desk` folder. (Windows: open the folder, type `cmd`
+   in the address bar and press Enter. Mac: in Terminal type `cd ` and drag the folder onto it.)
+2. `npm install`
+3. `npx netlify-cli login` and approve it in the browser. (Answer `y` if asked to install. The first
+   time, the download can take a few minutes.)
+4. `npx netlify-cli deploy --prod`. Choose to create a new project, pick your team and type a name.
+   At the end it prints the site's address.
+5. **Keep it private.** In Netlify: the project → **Project configuration → General → Visitor access
+   → Project visibility** → **Private**. Then open the address in a private (incognito) window. You
+   should be asked to log in, not see the app.
+6. Open the address in your normal window. The top bar should say **NSE connected**.
+7. Press **Scan market**.
+
+To update later, replace the files and run steps 2 and 4 again, choosing the same project. Stored
+data stays.
+
+**If it says NSE unreachable:** NSE may be refusing Netlify's servers. On the free plan they run in
+the US and you can't move them. The Data tab shows the exact message. If it doesn't clear after a
+while, run the app on your own computer instead.
+
+**If your account has no Private option**, lock the site with a password, then deploy again:
+
+    npx netlify-cli env:set SITE_PASSWORD "choose-a-long-one"
+    npx netlify-cli deploy --prod
+
+The browser then asks for a name (anything) and that password.
+
+**Free plan:** 300 credits a month. Each `deploy --prod` costs 15; one scan costs about 2 at most.
+If the credits run out, Netlify pauses the site until the next month.
+
+**Differences from the local app:** no automatic daily scan; a scan stops after 12 minutes and
+says so (press it again to finish: what was downloaded is kept); the screen checks for news once a
+minute when nothing is running.
 
 ## How long a scan takes
 
@@ -82,10 +127,48 @@ folder, so nothing is downloaded twice.
 | Tab | What it shows |
 | --- | --- |
 | Scanner | **Quick scan:** New 52-week high, Within 2% of high, Up 3% or more, with price and turnover limits. **Full scan:** quick screens (Breakouts, 52-week highs, Volume surge, Tight base, About to break, Everything) and filters. Tap a stock for its chart, ceilings, numbers and corporate actions. |
+| Bullish | Double and triple bottom, inverse head and shoulders, cup and handle, triangles, falling wedge, bull flag, and three candle patterns. |
+| Bearish | Double and triple top, head and shoulders, inverted cup and handle, triangles, rising wedge, bear flag, and three candle patterns. |
 | Watchlist | Stocks you starred, with figures from whichever scan ran last. They are included in every scan. |
 | Market | How many stocks rose and fell, gainers, losers, most traded. |
 | History | What happened after each earlier breakout the app recorded. |
 | Data | Where the data is, downloads (JSON, CSV), scan settings, NSE connection status. |
+
+## Bullish and Bearish patterns
+
+Press **Find patterns** on either tab. It downloads a year of prices for the most traded stocks
+(100, 200 or 500, by turnover, at or above the minimum price on the Data tab), plus your watchlist.
+Both tabs then fill from the saved prices. Stocks whose prices you already have, from a full scan or
+from opening them, are included too.
+
+| Stocks to check | Requests, first time | At 1 second a request |
+| --- | --- | --- |
+| 100 | about 440 | 2 to 3 minutes |
+| 200 | about 840 | about 5 minutes |
+| 500 | about 2,040 | about 11 minutes |
+
+Later runs are much shorter: under 50 requests on the next trading day, or about one per stock after
+a longer gap. Stocks whose saved prices are behind the latest trading day are
+left out of the tabs until you press Find patterns again, and the tab says how many.
+
+**Filters:** choose one or more patterns; **Broke out / Broke down** or **Forming**; volume surge
+(1.5 times the 20-day average or more, on the day of the break or of the candle); price and turnover
+limits. Tap a row to see the pattern drawn on the chart, with its turning points.
+
+- **Broke out / Broke down:** a close beyond the pattern's level in the last 15 sessions (10 for
+  flags), not since fallen back more than 3% past it.
+- **Forming:** the shape is there but the price has not closed beyond the level. Apart from flags,
+  it has to be at least halfway back to it. Triangles that point both ways are listed only once they
+  break.
+- **Candles:** the pattern finished on one of the last two days. The level shown is the pattern's
+  high (bullish) or low (bearish).
+
+The rules are in `shared/patterns.js`. Each is one reading of a textbook shape, with fixed
+tolerances (for a double bottom: two lows within 3% of each other, at least 12 sessions apart, with
+a rise of 6% or more between them), so expect to disagree with some of the matches. **Shapes also
+turn up by chance:** in a test on 600 made-up random price charts, about 4 in 10 showed at least one
+chart pattern. Check the chart and the volume. These patterns have not been back-tested and do not
+predict returns.
 
 ## What counts as a breakout
 
@@ -120,6 +203,7 @@ Everything is plain JSON in the `data/` folder. Back up that folder to keep your
 
     data/bars/SYMBOL.json      daily prices and corporate actions
     data/quick.json            the latest quick scan
+    data/patterns.json         when Find patterns last ran
     data/scans/DATE.json       that day's scan results
     data/market/DATE.json      that day's full market list
     data/breadth.json          rises and falls by day
@@ -152,7 +236,8 @@ NSE's server is free and shared, so please don't raise the request limits much.
     npm test
 
     server/    NSE client, scanner, storage, HTTP API (server/nse.js is the only file that knows NSE's formats)
-    shared/    breakout rules, indicators, split and bonus adjustment
+    netlify/   the same server as Netlify functions, with Netlify Blobs for storage
+    shared/    breakout rules, pattern rules, indicators, split and bonus adjustment
     src/       React app: components/, tabs/, styles/
     demo/      sample NSE server with made-up stocks
     test/      tests

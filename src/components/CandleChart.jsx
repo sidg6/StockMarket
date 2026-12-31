@@ -12,7 +12,53 @@ function niceTicks(low, high, count) {
   return ticks;
 }
 
-export default function CandleChart({ bars, sessions, ceiling }) {
+const LETTER = 6.8; // roughly, for keeping chart labels apart
+
+/**
+ * Text for the turning points and the key level. A label sits above a high and below a low;
+ * the level's label sits on the far side of its line from the pattern and steps clear of the others.
+ */
+function labels(drawn, pattern, { data, x, y, plot, compact }) {
+  const onScreen = (v) => Math.max(11, v); // a label at the very top must not be cut off
+  // Narrow screens number the turns, to match the list under the chart.
+  const marks = drawn.points.map((p, n) => {
+    const text = compact && pattern.status !== 'seen' ? String(n + 1) : p.label;
+    const half = (text.length * LETTER) / 2 + 2;
+    const above = p.price >= (data[p.i].high + data[p.i].low) / 2;
+    return { key: p.date, text, half, cx: x(p.i), cy: y(p.price), x: Math.max(half, Math.min(plot - half, x(p.i))), y: onScreen(y(p.price) + (above ? -9 : 17)) };
+  });
+  const levels = drawn.lines.filter((l) => l.role === 'level').map((l) => {
+    const text = compact ? pattern.levelName : `${pattern.levelName} ${price(l.y2)}`;
+    const width = text.length * LETTER;
+    const top = onScreen(y(l.entering) + (pattern.side === 'bear' ? 16 : -7));
+    const last = Math.max(2, plot - width - 2);
+    const start = Math.max(2, Math.min(x(Math.max(0, l.from)) + 4, last));
+    const clear = (left) => left >= 2 && left <= last
+      && !marks.some((m) => Math.abs(m.y - top) < 14 && m.x + m.half > left && m.x - m.half < left + width);
+    const near = [start, ...marks.flatMap((m) => [m.x + m.half + 2, m.x - m.half - width - 2])]
+      .sort((a, b) => Math.abs(a - start) - Math.abs(b - start));
+    return { key: l.from, text, x: near.find(clear) ?? start, y: top };
+  });
+  return { marks, levels };
+}
+
+/** Where a pattern's lines and turning points fall among the sessions on screen. */
+function place(pattern, bars, first) {
+  const index = new Map(bars.map((b, i) => [b.date, i - first]));
+  const lines = pattern.lines
+    .map(({ from, to, role }) => ({ from: index.get(from.date), to: index.get(to.date), y1: from.price, y2: to.price, role }))
+    .filter((l) => l.from != null && l.to != null && l.to > 0)
+    // entering: the line's price where it comes on screen.
+    .map((l) => ({ ...l, entering: l.from >= 0 || l.to === l.from ? l.y1 : l.y1 + ((l.y2 - l.y1) * -l.from) / (l.to - l.from) }));
+  const points = pattern.points
+    .map((p) => ({ ...p, i: index.get(p.date) }))
+    .filter((p) => p.i >= 0);
+  // The prices the scale has to take in: the turns, and each line where it is on screen.
+  const prices = [...points.map((p) => p.price), ...lines.flatMap((l) => [l.entering, l.y2])];
+  return { lines, points, prices };
+}
+
+export default function CandleChart({ bars, sessions, ceiling, pattern }) {
   const [ref, width] = useElementWidth();
   const [active, setActive] = useState(null);
 
@@ -39,8 +85,9 @@ export default function CandleChart({ bars, sessions, ceiling }) {
   const plot = Math.max(0, width - gutter);
   const height = priceHeight + gap + volumeHeight + axis;
 
-  const priceLow = Math.min(...data.map((d) => d.low), ceiling?.level ?? Infinity);
-  const priceHigh = Math.max(...data.map((d) => d.high), ceiling?.level ?? -Infinity);
+  const drawn = pattern ? place(pattern, bars, bars.length - data.length) : null;
+  const priceLow = Math.min(...data.map((d) => d.low), ceiling?.level ?? Infinity, ...(drawn?.prices ?? []));
+  const priceHigh = Math.max(...data.map((d) => d.high), ceiling?.level ?? -Infinity, ...(drawn?.prices ?? []));
   // Stretch the scale to take in the averages, but by no more than 40% so the candles stay readable.
   const averages = data.flatMap((d) => [d.sma50, d.sma200]).filter((v) => v != null);
   const reach = (priceHigh - priceLow) * 0.4;
@@ -90,6 +137,7 @@ export default function CandleChart({ bars, sessions, ceiling }) {
   };
 
   const ceilingFrom = ceiling ? x(Math.max(0, data.length - 1 - ceiling.sessions)) : 0;
+  const named = drawn && width > 0 ? labels(drawn, pattern, { data, x, y, plot, compact }) : null;
 
   return (
     <figure className="chart">
@@ -160,6 +208,25 @@ export default function CandleChart({ bars, sessions, ceiling }) {
               </g>
             )}
 
+            {named && (
+              <g className="pattern-drawing">
+                <g clipPath="url(#price-clip)">
+                  {drawn.lines.map((l) => (
+                    <line key={`${l.from} ${l.role} ${l.y1}`} className={`pattern-line ${l.role}`} x1={x(l.from)} x2={x(l.to)} y1={y(l.y1)} y2={y(l.y2)} />
+                  ))}
+                </g>
+                {named.levels.map((l) => (
+                  <text key={l.key} className="pattern-label" x={l.x} y={l.y}>{l.text}</text>
+                ))}
+                {named.marks.map((m) => (
+                  <g key={m.key}>
+                    <circle className="pattern-point" cx={m.cx} cy={m.cy} r="4.5" />
+                    <text className="pattern-label" x={m.x} y={m.y} textAnchor="middle">{m.text}</text>
+                  </g>
+                ))}
+              </g>
+            )}
+
             {active !== null && <line className="crosshair" x1={x(index)} x2={x(index)} y1="0" y2={priceHeight + gap + volumeHeight} />}
           </svg>
         )}
@@ -169,6 +236,7 @@ export default function CandleChart({ bars, sessions, ceiling }) {
         <span><i className="key sma50" />50-day average</span>
         <span><i className="key sma200" />200-day average</span>
         {ceiling && <span><i className="key ceiling" />Ceiling</span>}
+        {pattern && <span><i className="key pattern" />Pattern lines</span>}
         <span><i className="key box up" />Up day (hollow)</span>
         <span><i className="key box down" />Down day (filled)</span>
       </figcaption>

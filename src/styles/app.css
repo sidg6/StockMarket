@@ -197,6 +197,37 @@ line.ceiling { stroke: var(--gold-line); stroke-width: 1.8; stroke-dasharray: 6 
 .empty { margin-top: 12px; padding: 40px 20px; border: 1px dashed var(--line-strong); border-radius: var(--radius); text-align: center; }
 .empty p { max-width: 54ch; margin: 0 auto 16px; color: var(--muted); }
 
+/* Bullish and Bearish tabs */
+.look select { min-width: 160px; }
+.mode-bar .look + .btn { flex: none; }
+.presets .group-name { align-self: center; color: var(--muted); font-size: 13px; }
+.presets button[data-none] { color: var(--muted); }
+.presets button[aria-pressed='true'][data-none] { color: var(--primary-ink); }
+.pattern-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin-bottom: 10px; }
+.pattern-filters .segmented { margin: 0; }
+.state { display: inline-block; padding: 0 6px; border-radius: 4px; background: var(--surface-2); color: var(--ink); font-size: 11px; font-weight: 600; line-height: 17px; white-space: nowrap; }
+.state.broken { background: var(--primary-bg); color: var(--primary-ink); }
+.patterns .c-pattern .value { white-space: normal; }
+.spark.pattern .spark-ceiling, .spark.pattern .spark-break { stroke: var(--accent); }
+.spark.pattern .spark-dot.broke { stroke: var(--accent); }
+
+/* A pattern on the stock chart */
+.drawn { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.drawn button { display: inline-flex; align-items: baseline; gap: 8px; padding: 5px 12px; border: 1px solid var(--line-strong); border-radius: 99px; background: var(--surface); font-size: 13px; font-weight: 500; cursor: pointer; }
+.drawn button[aria-pressed='true'] { border-color: var(--primary-bg); background: var(--primary-bg); color: var(--primary-ink); }
+.drawn button[aria-pressed='true'] .fine { color: inherit; opacity: 0.8; }
+.drawn .fine { font-size: 11px; font-weight: 400; }
+.pattern-line { stroke: var(--accent); stroke-width: 1.8; }
+.pattern-line.level { stroke-dasharray: 7 4; }
+.pattern-point { fill: var(--accent); stroke: var(--surface); stroke-width: 2; }
+.pattern-label { fill: var(--accent); stroke: var(--surface); stroke-width: 4px; paint-order: stroke; font-size: 12px; font-weight: 600; }
+.key.pattern { border-color: var(--accent); }
+.pattern-note { margin: 12px 0 0; padding: 12px 14px; border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: var(--radius); }
+.pattern-note h3 { margin: 0 0 6px; }
+.pattern-note p { margin-bottom: 8px; }
+.pattern-note p:last-child { margin-bottom: 0; }
+.turns { margin: 0 0 8px; padding-left: 20px; font-size: 13px; }
+
 /* Tones come last so they win over the muted colour of .sub and table cells. */
 .up { color: var(--up); }
 .down { color: var(--down); }

@@ -3,6 +3,7 @@
 //   data/scans/DATE.json        that day's scan results
 //   data/market/DATE.json       that day's full market list
 //   data/quick.json             the latest quick scan
+//   data/patterns.json          when the pattern screens last downloaded prices
 //   data/breadth.json           advances and declines by day
 //   data/watchlist.json, settings.json
 
@@ -10,6 +11,7 @@ import { mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+export const STORE_READS = 24; // how many saved records to read at once
 
 export class Store {
   #writes = 0;
@@ -19,7 +21,8 @@ export class Store {
     this.dir = dir;
   }
 
-  async #read(file, fallback) {
+  // Only read, write and names touch the disk, so another kind of storage replaces just these three.
+  async read(file, fallback) {
     try {
       return JSON.parse(await readFile(path.join(this.dir, file), 'utf8'));
     } catch (err) {
@@ -34,7 +37,7 @@ export class Store {
     }
   }
 
-  async #write(file, value) {
+  async write(file, value) {
     const full = path.join(this.dir, file);
     await mkdir(path.dirname(full), { recursive: true });
     const temp = `${full}.${process.pid}.${++this.#writes}.tmp`;
@@ -42,22 +45,27 @@ export class Store {
     await rename(temp, full);
   }
 
-  async #dates(folder) {
+  /** The JSON files in a folder, without ".json". */
+  async names(folder) {
     try {
-      const names = await readdir(path.join(this.dir, folder));
-      return names.map((n) => n.replace(/\.json$/, '')).filter((n) => DATE_RE.test(n)).sort().reverse();
+      const files = await readdir(path.join(this.dir, folder));
+      return files.filter((n) => n.endsWith('.json')).map((n) => n.slice(0, -5));
     } catch (err) {
       if (err.code === 'ENOENT') return [];
       throw err;
     }
   }
 
+  async #dates(folder) {
+    return (await this.names(folder)).filter((n) => DATE_RE.test(n)).sort().reverse();
+  }
+
   getSymbol(symbol) {
-    return this.#read(`bars/${encodeURIComponent(symbol)}.json`, null);
+    return this.read(`bars/${encodeURIComponent(symbol)}.json`, null);
   }
 
   putSymbol(symbol, record) {
-    return this.#write(`bars/${encodeURIComponent(symbol)}.json`, record);
+    return this.write(`bars/${encodeURIComponent(symbol)}.json`, record);
   }
 
   scanDates() {
@@ -65,7 +73,7 @@ export class Store {
   }
 
   getScan(date) {
-    return DATE_RE.test(date) ? this.#read(`scans/${date}.json`, null) : Promise.resolve(null);
+    return DATE_RE.test(date) ? this.read(`scans/${date}.json`, null) : Promise.resolve(null);
   }
 
   async latestScan() {
@@ -74,35 +82,43 @@ export class Store {
   }
 
   putScan(scan) {
-    return this.#write(`scans/${scan.date}.json`, scan);
+    return this.write(`scans/${scan.date}.json`, scan);
   }
 
   getQuick() {
-    return this.#read('quick.json', null);
+    return this.read('quick.json', null);
   }
 
   putQuick(result) {
-    return this.#write('quick.json', result);
+    return this.write('quick.json', result);
+  }
+
+  getPatternScan() {
+    return this.read('patterns.json', null);
+  }
+
+  putPatternScan(result) {
+    return this.write('patterns.json', result);
   }
 
   getMarket(date) {
-    return DATE_RE.test(date) ? this.#read(`market/${date}.json`, []) : Promise.resolve([]);
+    return DATE_RE.test(date) ? this.read(`market/${date}.json`, []) : Promise.resolve([]);
   }
 
   putMarket(date, rows) {
-    return this.#write(`market/${date}.json`, rows);
+    return this.write(`market/${date}.json`, rows);
   }
 
   getBreadth() {
-    return this.#read('breadth.json', {});
+    return this.read('breadth.json', {});
   }
 
   putBreadth(entry) {
-    return this.#serial(async () => this.#write('breadth.json', { ...(await this.getBreadth()), [entry.date]: entry }));
+    return this.#serial(async () => this.write('breadth.json', { ...(await this.getBreadth()), [entry.date]: entry }));
   }
 
   getWatchlist() {
-    return this.#read('watchlist.json', []);
+    return this.read('watchlist.json', []);
   }
 
   setWatched(symbol, watched) {
@@ -111,27 +127,21 @@ export class Store {
       if (watched) list.add(symbol);
       else list.delete(symbol);
       const next = [...list].sort();
-      await this.#write('watchlist.json', next);
+      await this.write('watchlist.json', next);
       return next;
     });
   }
 
   getSettings() {
-    return this.#read('settings.json', {});
+    return this.read('settings.json', {});
   }
 
   putSettings(settings) {
-    return this.#write('settings.json', settings);
+    return this.write('settings.json', settings);
   }
 
   async symbols() {
-    try {
-      const names = await readdir(path.join(this.dir, 'bars'));
-      return names.filter((n) => n.endsWith('.json')).map((n) => decodeURIComponent(n.slice(0, -5))).sort();
-    } catch (err) {
-      if (err.code === 'ENOENT') return [];
-      throw err;
-    }
+    return (await this.names('bars')).map((n) => decodeURIComponent(n)).sort();
   }
 
   async stats() {

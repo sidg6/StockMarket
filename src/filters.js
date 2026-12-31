@@ -118,6 +118,38 @@ export function applyQuick(stocks, f, { query = '' } = {}) {
     && (!given(f.minTurnover) || s.turnoverCr >= Number(f.minTurnover)));
 }
 
+// The Bullish and Bearish tabs.
+export const DEFAULT_PATTERN_FILTERS = { types: [], status: 'all', volume: false, sort: 'newest', minPrice: '', maxPrice: '', minTurnover: '' };
+
+export const PATTERN_SORTS = [
+  ['newest', 'Newest', (r) => r.age],
+  ['near', 'Closest to the level', (r) => Math.abs(r.distancePct)],
+  ['volume', 'Volume surge', (r) => -(r.volRatio ?? 0)],
+  ['turnover', 'Turnover', (r) => -r.turnoverCr],
+  ['change', 'Day change', (r) => -(r.changePct ?? 0)],
+  ['symbol', 'Symbol', () => 0],
+];
+
+// Volume on the day of the break, or on the signal day for a candle pattern.
+export const PATTERN_VOLUME = 1.5;
+
+export function applyPatterns(rows, f, { query = '' } = {}) {
+  const q = query.trim().toUpperCase();
+  if (q) return rows.filter((r) => r.symbol.includes(q));
+  return rows.filter((r) =>
+    (!f.types.length || f.types.includes(r.id))
+    && (f.status === 'all' || r.status === f.status)
+    && (!f.volume || r.volRatio >= PATTERN_VOLUME)
+    && (!given(f.minPrice) || r.close >= Number(f.minPrice))
+    && (!given(f.maxPrice) || r.close <= Number(f.maxPrice))
+    && (!given(f.minTurnover) || r.turnoverCr >= Number(f.minTurnover)));
+}
+
+export function sortPatterns(rows, sort) {
+  const [, , read] = PATTERN_SORTS.find(([id]) => id === sort) ?? PATTERN_SORTS[0];
+  return [...rows].sort((a, b) => read(a) - read(b) || a.symbol.localeCompare(b.symbol) || a.id.localeCompare(b.id));
+}
+
 export function sortStocks(stocks, { key, dir }) {
   const sign = dir === 'asc' ? 1 : -1;
   const read = key === 'abovePct' ? (s) => headline(s)?.pct : (s) => s[key];

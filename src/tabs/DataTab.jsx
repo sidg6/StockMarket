@@ -76,7 +76,7 @@ export default function DataTab({ status, scan }) {
       <h1>Data</h1>
 
       <section>
-        <h2>Saved on your computer</h2>
+        <h2>{status?.hosted ? 'Saved on Netlify' : 'Saved on your computer'}</h2>
         {status?.preview ? (
           <p>
             The installed app saves everything it fetches to a data folder: price history, each day's scan and the

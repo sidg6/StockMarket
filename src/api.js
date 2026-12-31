@@ -15,7 +15,12 @@ export const api = {
   status: () => request('/api/status'),
   latestScan: () => request('/api/scan/latest'),
   latestQuick: () => request('/api/quick/latest'),
-  startScan: (mode) => request('/api/scan', { method: 'POST', body: { mode } }),
+  startScan: async (mode, count) => {
+    const started = await request('/api/scan', { method: 'POST', body: { mode, count } });
+    // On Netlify the scan itself is done by a background function, started with this second call.
+    if (started.run) await request('/api/run', { method: 'POST', body: { run: started.run } });
+  },
+  patterns: () => request('/api/patterns'),
   stock: (symbol) => request(`/api/stock/${symbolPath(symbol)}`),
   market: () => request('/api/market'),
   search: (q) => request(`/api/search?q=${encodeURIComponent(q)}`),

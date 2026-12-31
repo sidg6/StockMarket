@@ -41,7 +41,8 @@
     padding: 0 4px env(safe-area-inset-bottom);
     background: var(--band);
   }
-  .tabs a { flex: 1; justify-content: center; gap: 4px; padding: 12px 2px 13px; border-top: 3px solid transparent; border-bottom: 0; font-size: 13px; }
+  .tabs a { position: relative; flex: 1 1 auto; justify-content: center; gap: 4px; padding: 12px 1px 13px; border-top: 3px solid transparent; border-bottom: 0; font-size: 11.5px; white-space: nowrap; }
+  .tabs .badge { position: absolute; top: 0; right: 0; min-width: 16px; padding: 0 4px; font-size: 10px; line-height: 14px; }
   .tabs a[aria-current='page'] { border-top-color: var(--band-ink); }
   main { padding: 14px 16px 96px; }
   h1 { font-size: 23px; }
@@ -72,6 +73,14 @@
   }
   .stocks td { padding: 0; border: 0; }
   .stocks.quick tbody tr { grid-template-areas: 'watch symbol symbol price' 'ceiling ceiling ceiling volume' 'ceiling ceiling ceiling score'; row-gap: 3px; }
+  .stocks.patterns tbody tr { grid-template-columns: 34px minmax(0, 1fr) auto; grid-template-areas: 'watch symbol price' 'chart chart chart' 'pattern pattern level'; }
+  .stocks .c-pattern { grid-area: pattern; min-width: 0; }
+  .stocks .c-pattern .sub { flex-wrap: wrap; row-gap: 2px; }
+  .stocks .c-level { grid-area: level; text-align: right; }
+  .stocks .c-level .sub { justify-content: flex-end; white-space: normal; max-width: 130px; margin-left: auto; }
+  .look { flex: 1 1 100%; }
+  .look select { flex: 1; min-width: 0; }
+  .look > span { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
   .limits { grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; }
   .stocks .c-watch { grid-area: watch; width: auto; padding: 0; }
   .stocks .c-symbol { grid-area: symbol; min-width: 0; }

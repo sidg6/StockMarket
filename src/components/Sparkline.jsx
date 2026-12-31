@@ -1,5 +1,5 @@
-// The last 60 sessions, with the ceiling drawn only across the window it was measured on.
-export default function Sparkline({ values, ceiling, label }) {
+// Recent closing prices, with a level drawn only across the window it was measured on.
+export default function Sparkline({ values, ceiling, label, className = 'spark' }) {
   if (!values || values.length < 2) return null;
   const width = 180;
   const height = 44;
@@ -14,7 +14,7 @@ export default function Sparkline({ values, ceiling, label }) {
   const from = ceiling ? Math.max(0, n - 1 - ceiling.sessions) : 0;
 
   return (
-    <svg className="spark" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" role="img" aria-label={label}>
+    <svg className={className} viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" role="img" aria-label={label}>
       {level != null && <line className="spark-ceiling" x1={x(from)} x2={x(n - 1)} y1={y(level)} y2={y(level)} />}
       <path className="spark-line" d={line} />
       {ceiling?.above && (

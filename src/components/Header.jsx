@@ -1,5 +1,7 @@
 export const TABS = [
   ['scanner', 'Scanner'],
+  ['bullish', 'Bullish'],
+  ['bearish', 'Bearish'],
   ['watchlist', 'Watchlist'],
   ['market', 'Market'],
   ['history', 'History'],

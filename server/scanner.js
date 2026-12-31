@@ -3,6 +3,7 @@ import { analyze, MIN_SESSIONS, SYMBOL_RE } from '../shared/breakout.js';
 import { daysBetween, monthsBefore, todayIst } from './dates.js';
 import { recentSignalSymbols } from './history.js';
 import { mapLimit } from './limiter.js';
+import { STORE_READS } from './store.js';
 
 export const DEFAULT_SETTINGS = {
   minPrice: 50,
@@ -44,6 +45,21 @@ export function prefilter(quotes, settings, { fromLeaders = false } = {}) {
     .map(({ q }) => q);
 }
 
+export const PATTERN_COUNTS = [100, 200, 500];
+
+/**
+ * The stocks the pattern screens look through. Turnover says nothing about direction,
+ * so rising and falling stocks get the same chance.
+ */
+export function mostTraded(quotes, settings, count) {
+  return quotes
+    .filter((q) => q.series === 'EQ' || (settings.includeBE && q.series === 'BE'))
+    .filter((q) => q.ltp >= settings.minPrice)
+    .sort((a, b) => (b.valueCr ?? 0) - (a.valueCr ?? 0))
+    .slice(0, count)
+    .map((q) => q.symbol);
+}
+
 /** One row of the quick scan: only what the live market list says about a stock today. */
 export function quickRow(q) {
   return {
@@ -80,6 +96,7 @@ export function liveBar(quote, last) {
   };
 }
 
+const outOfTime = (left) => `The scan reached the time limit with ${left} stocks left. Scan again to finish: what was downloaded is kept.`;
 const duration = (ms) => (ms < 60000 ? `${Math.round(ms / 1000)} s` : `${Math.floor(ms / 60000)} min ${Math.round((ms % 60000) / 1000)} s`);
 const idle = { phase: '', done: 0, total: 0, secondsLeft: null, error: null, finishedAt: null };
 
@@ -87,6 +104,8 @@ export class Scanner {
   progress = { running: false, ...idle };
   partial = null; // the scan in progress, so results can be shown before it finishes
   quotes = new Map(); // live quotes used by the scan in progress
+  tradingDate = null; // the latest trading day, as of the last scan in this run of the server
+  deadline = Infinity; // set where the host stops long jobs, so a scan can finish cleanly first
   #phaseStarted = 0;
 
   constructor({ nse, store, config }) {
@@ -103,13 +122,14 @@ export class Scanner {
     Object.assign(this.progress, { phase, done, total, secondsLeft });
   }
 
-  /** Starts a 'quick' or 'full' scan in the background. Returns false if one is already running. */
-  start(mode = 'full') {
+  /** Starts a 'quick', 'full' or 'patterns' scan in the background. Returns false if one is already running. */
+  start(mode = 'full', { count = PATTERN_COUNTS[0] } = {}) {
     if (this.progress.running) return false;
     this.progress = { running: true, ...idle, mode, phase: 'Starting' };
     const started = Date.now();
     const before = { ...this.nse.stats };
-    this.current = (mode === 'quick' ? this.runQuick() : this.run())
+    const scan = { quick: () => this.runQuick(), patterns: () => this.runPatterns(count), full: () => this.run() }[mode];
+    this.current = scan()
       .catch((err) => {
         this.progress.error = err.message;
         console.error(`Scan failed: ${err.message}`);
@@ -149,6 +169,7 @@ export class Scanner {
       quotes = await this.nse.leaders(tradingDate);
     }
     this.quotes = new Map(quotes.map((q) => [q.symbol, q]));
+    this.tradingDate = tradingDate;
     return { tradingDate, quotes, fromLeaders, warnings };
   }
 
@@ -167,6 +188,48 @@ export class Scanner {
     const date = quotes.reduce((max, q) => (q.date > max ? q.date : max), tradingDate);
     const result = { date, tradingDate, generatedAt: new Date().toISOString(), universeSize: quotes.length, settings, warnings, stocks };
     await this.store.putQuick(result);
+    if (!fromLeaders) await this.store.putMarket(date, quotes);
+    return result;
+  }
+
+  /** A year of prices for the most traded stocks, so the Bullish and Bearish tabs have something to read. */
+  async runPatterns(count) {
+    const settings = cleanSettings(await this.store.getSettings());
+    const { tradingDate, quotes, fromLeaders, warnings } = await this.#readMarket();
+    const symbols = [...new Set([
+      ...mostTraded(quotes, settings, count),
+      ...settings.extraSymbols,
+      ...(await this.store.getWatchlist()),
+    ])];
+    if (!symbols.length) throw new Error('No stock to look through. Lower the minimum price on the Data tab.');
+    this.#phase('Updating saved price history');
+    await this.topUp(symbols, tradingDate).catch((err) => {
+      console.warn(`Quick update unavailable (${err.message}). Downloading stock by stock instead.`);
+    });
+
+    const errors = [];
+    let done = 0;
+    let left = 0;
+    this.#phase('Reading price history', 0, symbols.length);
+    await mapLimit(symbols, this.config.concurrency, async (symbol) => {
+      if (Date.now() > this.deadline) {
+        left++;
+        return;
+      }
+      try {
+        await this.loadSymbol(symbol, tradingDate);
+      } catch (err) {
+        errors.push({ symbol, message: err.message });
+      } finally {
+        this.#phase('Reading price history', ++done, symbols.length);
+      }
+    });
+    if (errors.length === symbols.length) throw new Error(`No price history could be downloaded. ${errors[0].symbol}: ${errors[0].message}`);
+    if (left) warnings.push(outOfTime(left));
+
+    const date = quotes.reduce((max, q) => (q.date > max ? q.date : max), tradingDate);
+    const result = { date, tradingDate, generatedAt: new Date().toISOString(), count, stocks: symbols.length, failed: errors.length, universeSize: quotes.length, warnings };
+    await this.store.putPatternScan(result);
     if (!fromLeaders) await this.store.putMarket(date, quotes);
     return result;
   }
@@ -205,7 +268,12 @@ export class Scanner {
 
     let done = 0;
     this.#phase('Reading price history', 0, symbols.length);
+    let left = 0;
     const results = await mapLimit(symbols, this.config.concurrency, async (symbol) => {
+      if (Date.now() > this.deadline) {
+        left++;
+        return null;
+      }
       try {
         const stock = await this.analyzeSymbol(symbol, tradingDate, this.quotes.get(symbol));
         partial.stocks.push(stock);
@@ -225,6 +293,7 @@ export class Scanner {
     if (!stocks.length) {
       throw new Error(errors.length ? `No stock could be analysed. ${errors[0].symbol}: ${errors[0].message}` : 'No stock passed the first filter. Loosen the scan settings on the Data tab.');
     }
+    if (left) warnings.push(outOfTime(left));
     const { date, intraday } = partial;
     const snapshot = {
       date,
@@ -287,11 +356,8 @@ export class Scanner {
    * to be downloaded stock by stock as usual.
    */
   async topUp(symbols, tradingDate) {
-    const behind = [];
-    for (const symbol of symbols) {
-      const record = await this.store.getSymbol(symbol);
-      if (record?.bars.length && record.checked !== tradingDate && record.bars.at(-1).date < tradingDate) behind.push(record);
-    }
+    const saved = await mapLimit(symbols, STORE_READS, (symbol) => this.store.getSymbol(symbol));
+    const behind = saved.filter((r) => r?.bars.length && r.checked !== tradingDate && r.bars.at(-1).date < tradingDate);
     if (behind.length < 10) return;
 
     // One ordinary download shows which day came before this one, and checks the quotes against it.

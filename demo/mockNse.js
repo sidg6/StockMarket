@@ -3,8 +3,10 @@
 
 import http from 'node:http';
 import { randomUUID } from 'node:crypto';
+import { SHAPES, shapeBars } from './shapes.js';
 
 const SECTORS = 'AUTO BANK CEMENT CHEM DEFENCE ENERGY FMCG FORGE GAS GEMS HOTELS INFRA IT JUTE LOGIST METALS MEDIA MOTORS PAPER PHARMA PORTS POWER RAIL REALTY RETAIL RUBBER SHIP SOLAR STEEL SUGAR TEA TELECOM TEXTILE TYRES WIRES WOOD AGRO AVIATE CABLES FIBRE OILS PAINTS'.split(' ');
+const SHAPE_NAMES = 'GLASS INK LEATHER FOAM ZINC SALT SILK COIR PLY TILE BRICK GLUE CORK WAX DYE FELT LINEN NICKEL COPPER CLAY QUARTZ AMBER'.split(' ');
 const PATTERNS = ['break52', 'break20', 'near', 'down', 'sideways', 'break52', 'near', 'break50'];
 const SESSIONS = 330;
 
@@ -112,11 +114,25 @@ function addAction(stock, sessionsAgo, multiplier, action) {
   stock.actions.push({ exDate: stock.bars[at].date, ...action });
 }
 
-export function makeMarket() {
+/** One made-up stock for each chart and candle pattern, so the Bullish and Bearish tabs have examples. */
+function makeShapedStocks(dates) {
+  return Object.entries(SHAPES).map(([id, shape], i) => {
+    const bars = shapeBars(shape, dates, { seed: i + 1, volume: 900000 + (i % 7) * 250000 });
+    bars.forEach((b, k) => {
+      b.prevClose = k ? bars[k - 1].close : b.open;
+      b.totalTradedValue = Math.round(b.volume * b.close);
+      b.deliveryQty = 0;
+    });
+    return { symbol: `DEMO${SHAPE_NAMES[i]}`, bars, high52: Math.max(...bars.slice(-250).map((b) => b.high)), actions: [], shape: id };
+  });
+}
+
+export function makeMarket({ shapes = false } = {}) {
   const dates = tradingDays(SESSIONS);
   const stocks = SECTORS.map((_, i) => makeStock(i, dates));
   addAction(stocks[0], 70, 0.2, { actionType: 'SPLIT', purpose: 'Face Value Split (Sub-Division) - From Rs 10/- Per Share To Rs 2/- Per Share', adjustmentFactor: 5 });
   addAction(stocks[5], 120, 0.5, { actionType: 'BONUS', purpose: 'Bonus 1:1', adjustmentFactor: 0.5 });
+  if (shapes) stocks.push(...makeShapedStocks(dates));
   return { dates, stocks };
 }
 
@@ -143,7 +159,7 @@ const TOOLS = {
 /**
  * @param liveAhead  when true, the live server is one session ahead of end-of-day data (market hours)
  */
-export function createHandlers({ liveAhead = false, market = makeMarket() } = {}) {
+export function createHandlers({ liveAhead = false, shapes = false, market = makeMarket({ shapes }) } = {}) {
   const { stocks, dates } = market;
   const eodBars = (s) => (liveAhead ? s.bars.slice(0, -1) : s.bars);
   const eodDate = dates.at(liveAhead ? -2 : -1);

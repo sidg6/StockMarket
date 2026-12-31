@@ -5,9 +5,11 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { analyze, SYMBOL_RE } from '../shared/breakout.js';
+import { findPatterns } from '../shared/patterns.js';
 import { ROOT } from './config.js';
 import { historySummary, scanOutcome } from './history.js';
-import { cleanSettings } from './scanner.js';
+import { createPatternReport, latestOfAll } from './patterns.js';
+import { cleanSettings, PATTERN_COUNTS } from './scanner.js';
 
 const PUBLIC = path.join(ROOT, 'public');
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.map': 'application/json' };
@@ -78,6 +80,8 @@ export function createApp({ config, store, nse, scanner, clients }) {
   }
   checkConnections();
 
+  const patternReport = createPatternReport({ store, scanner, nse, config });
+
   async function readMarket() {
     if (market && Date.now() - market.at < 60000) return market.body;
     const [breadth, movers, topValue] = await Promise.allSettled([nse.breadth(), nse.movers(10), nse.topByValue(10)]);
@@ -95,9 +99,8 @@ export function createApp({ config, store, nse, scanner, clients }) {
   }
 
   async function stockDetail(symbol) {
-    // Whichever scan ran last, quick or full, tells which day it is.
-    const [full, quick] = await Promise.all([store.latestScan(), store.getQuick()]);
-    const scan = [full, quick].filter(Boolean).sort((a, b) => b.generatedAt.localeCompare(a.generatedAt))[0];
+    // Whichever scan ran last tells which day it is.
+    const scan = await latestOfAll(store);
     const tradingDate = scan?.tradingDate ?? scanner.partial?.tradingDate ?? (await nse.breadth()).date;
     let record;
     const notes = [];
@@ -115,6 +118,7 @@ export function createApp({ config, store, nse, scanner, clients }) {
       live,
       bars: bars.slice(-320),
       metrics: analyze(bars),
+      patterns: findPatterns(bars),
       actions: [...record.actions].sort((a, b) => b.exDate.localeCompare(a.exDate)).slice(0, 12),
       actionsKnown: Boolean(record.actionsAt),
       adjusted: applied.map((a) => ({ exDate: a.exDate, purpose: a.purpose || a.type, multiplier: a.multiplier })),
@@ -132,11 +136,15 @@ export function createApp({ config, store, nse, scanner, clients }) {
       scan: (await store.latestScan()) ?? (scanner.partial?.stocks.length ? scanner.partial : null),
     })],
     ['POST', /^\/api\/scan$/, async ({ req }) => {
-      const { mode } = await readBody(req);
-      if (!scanner.start(mode === 'quick' ? 'quick' : 'full')) throw new HttpError(409, 'A scan is already running');
-      return { started: true };
+      const { mode, count } = await readBody(req);
+      const kind = mode === 'quick' || mode === 'patterns' ? mode : 'full';
+      const started = await scanner.start(kind, { count: PATTERN_COUNTS.includes(count) ? count : PATTERN_COUNTS[0] });
+      if (!started) throw new HttpError(409, 'A scan is already running');
+      // A hosted copy returns a run number here, for its background job.
+      return started.run ? { started: true, run: started.run } : { started: true };
     }],
     ['GET', /^\/api\/quick\/latest$/, async () => ({ scan: await store.getQuick() })],
+    ['GET', /^\/api\/patterns$/, patternReport],
     ['GET', /^\/api\/stock\/([^/]+)$/, ({ match }) => stockDetail(symbolFrom(match[1]))],
     ['GET', /^\/api\/market$/, readMarket],
     ['GET', /^\/api\/search$/, async ({ url }) => {

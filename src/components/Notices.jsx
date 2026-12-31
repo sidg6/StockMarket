@@ -1,5 +1,8 @@
 import { timeLeft } from '../format.js';
 
+// Opened on this computer or over the home network, as against a web host.
+const local = () => /^(localhost|[\d.]+|\[.*\]|.*\.local)$/.test(window.location.hostname);
+
 export default function Notices({ status, offline, error, onDismiss }) {
   const scan = status?.scan;
   return (
@@ -14,7 +17,9 @@ export default function Notices({ status, offline, error, onDismiss }) {
       )}
       {offline && (
         <p className="notice problem" role="alert">
-          Can't reach the Breakout Desk server. Start it with <code>npm start</code>.
+          {local()
+            ? <>Can't reach the Breakout Desk server. Start it with <code>npm start</code>.</>
+            : "Can't reach the server. Reload the page. If that doesn't help, look at the function logs on Netlify."}
         </p>
       )}
       {error && (

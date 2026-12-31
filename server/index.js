@@ -14,7 +14,7 @@ import { Store } from './store.js';
 export async function startServer(config = loadConfig()) {
   if (config.demo) {
     const { startMockNse } = await import('../demo/mockNse.js');
-    Object.assign(config, await startMockNse());
+    Object.assign(config, await startMockNse({ shapes: true }));
     await rm(config.dataDir, { recursive: true, force: true }); // always data-demo/, never real data
   }
   const store = new Store(config.dataDir);

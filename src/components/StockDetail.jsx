@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { CEILINGS } from '../../shared/breakout.js';
+import { PATTERN } from '../../shared/patterns.js';
 import { api } from '../api.js';
 import { headline } from '../filters.js';
 import { crore, fullDay, pct, price, shares, times, tone } from '../format.js';
 import { useLoad } from '../hooks.js';
 import CandleChart from './CandleChart.jsx';
+import { fromLevel, stage } from './PatternTable.jsx';
 import WatchButton from './WatchButton.jsx';
 
 const RANGES = [[63, '3 months'], [126, '6 months'], [250, '1 year']];
@@ -38,22 +40,63 @@ function Facts({ m }) {
   );
 }
 
-function Body({ data, demo }) {
-  const [sessions, setSessions] = useState(126);
+function PatternNote({ found }) {
+  const info = PATTERN[found.id];
+  return (
+    <div className="pattern-note">
+      <h3>{info.name}</h3>
+      <p>
+        <span className={found.status === 'broken' ? 'state broken' : 'state'}>{stage(found)}</span>
+        {' '}Now {fromLevel(found)} ({price(found.level)}).
+        {found.volRatio != null && ` Volume on that day was ${times(found.volRatio)} the usual.`}
+      </p>
+      <p className="fine">{info.about}</p>
+      {found.points.length > 0 && found.status !== 'seen' && (
+        <ol className="turns">
+          {found.points.map((p) => <li key={p.date}>{p.label}: {price(p.price)} on {fullDay(p.date)}</li>)}
+        </ol>
+      )}
+      <p className="fine">A shape in past prices, not a forecast.</p>
+    </div>
+  );
+}
+
+function Body({ data, demo, side, focus }) {
+  const [sessions, setSessions] = useState(null); // null until a range is chosen by hand
+  // undefined until something is picked here; null shows the ceiling instead.
+  const [picked, setPicked] = useState(undefined);
   const m = data.metrics;
   if (!m) return <p className="notice">There isn't enough price history to analyse this stock yet.</p>;
   const c = headline(m);
+  const patterns = data.patterns ?? [];
+  const fallback = patterns.find((p) => p.id === focus) ?? patterns.find((p) => p.side === side);
+  const shown = picked === undefined ? fallback : patterns.find((p) => p.id === picked);
+  // Start far enough back to show the whole of the pattern being drawn.
+  const needed = shown ? data.bars.length - data.bars.findIndex((b) => b.date >= shown.start) + 10 : 126;
+  const range = sessions ?? (RANGES.find(([value]) => value >= needed)?.[0] ?? 250);
 
   return (
     <>
       {data.warnings.map((w) => <p key={w} className="notice problem">{w}</p>)}
 
+      {patterns.length > 0 && (
+        <div className="drawn" role="group" aria-label="Pattern drawn on the chart">
+          {patterns.map((p) => (
+            <button key={p.id} type="button" aria-pressed={shown?.id === p.id} onClick={() => setPicked(shown?.id === p.id ? null : p.id)}>
+              {PATTERN[p.id].name}{' '}
+              <span className="fine">{p.side === 'bull' ? 'Bullish' : 'Bearish'}</span>
+            </button>
+          ))}
+        </div>
+      )}
       <div className="segmented" role="group" aria-label="Chart range">
         {RANGES.map(([value, label]) => (
-          <button key={value} type="button" aria-pressed={sessions === value} onClick={() => setSessions(value)}>{label}</button>
+          <button key={value} type="button" aria-pressed={range === value} onClick={() => setSessions(value)}>{label}</button>
         ))}
       </div>
-      <CandleChart bars={data.bars} sessions={sessions} ceiling={c} />
+      <CandleChart bars={data.bars} sessions={range} ceiling={shown ? null : c} pattern={shown ? { ...shown, levelName: PATTERN[shown.id].levelName } : null} />
+      {shown && <PatternNote found={shown} />}
+      {patterns.length === 0 && <p className="fine">No chart or candle pattern in the latest prices.</p>}
 
       <h3>Ceilings</h3>
       <table className="plain">
@@ -121,7 +164,7 @@ function Body({ data, demo }) {
   );
 }
 
-export default function StockDetail({ symbol, demo, watched, onToggleWatch, onClose }) {
+export default function StockDetail({ symbol, demo, watched, onToggleWatch, onClose, side, focus }) {
   const { data, error, loading, reload } = useLoad(() => api.stock(symbol), symbol);
   const panel = useRef(null);
   const close = useRef(onClose);
@@ -163,7 +206,7 @@ export default function StockDetail({ symbol, demo, watched, onToggleWatch, onCl
         </header>
         {loading && !data && <p className="loading">Loading price history. A stock seen for the first time takes a few seconds.</p>}
         {error && <p className="notice problem">{error} <button type="button" className="text-btn" onClick={reload}>Try again</button></p>}
-        {data && <Body data={data} demo={demo} />}
+        {data && <Body data={data} demo={demo} side={side} focus={focus} />}
       </aside>
     </>
   );
