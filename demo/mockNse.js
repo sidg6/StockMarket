@@ -9,6 +9,7 @@ const SECTORS = 'AUTO BANK CEMENT CHEM DEFENCE ENERGY FMCG FORGE GAS GEMS HOTELS
 const SHAPE_NAMES = 'GLASS INK LEATHER FOAM ZINC SALT SILK COIR PLY TILE BRICK GLUE CORK WAX DYE FELT LINEN NICKEL COPPER CLAY QUARTZ AMBER'.split(' ');
 const PATTERNS = ['break52', 'break20', 'near', 'down', 'sideways', 'break52', 'near', 'break50'];
 const SESSIONS = 330;
+const EARLIER = 970; // sessions before those, so week and month charts have about five years
 
 function random(seed) {
   let a = seed * 2654435761;
@@ -127,12 +128,48 @@ function makeShapedStocks(dates) {
   });
 }
 
+/**
+ * Earlier made-up prices in front of a stock's recent ones. They swing back and forth
+ * around a slowly moving middle, so that there are turns for support and resistance to find.
+ */
+function prependHistory(stock, dates, seed) {
+  const rand = random(seed);
+  const [first] = stock.bars;
+  const phase = rand() * Math.PI * 2;
+  const middle = (k) => first.open * (1 + 0.16 * (Math.sin(k / 55 + phase) - Math.sin(phase)) + 0.07 * Math.sin(k / 14));
+  const volume = stock.bars.slice(0, 30).reduce((sum, b) => sum + b.volume, 0) / 30;
+  // Built from the newest backwards, so that they join on to the first recent candle.
+  const earlier = [];
+  let close = first.open;
+  for (let k = 1; k <= dates.length; k++) {
+    const open = close + (middle(k) - close) * 0.1 + close * (rand() - 0.5) * 0.026;
+    earlier.push({
+      date: dates[dates.length - k],
+      open: round(open),
+      high: round(Math.max(open, close) * (1 + rand() * 0.009)),
+      low: round(Math.min(open, close) * (1 - rand() * 0.009)),
+      close: round(close),
+      volume: Math.round(volume * (0.7 + rand() * 0.6)),
+    });
+    close = open;
+  }
+  earlier.reverse().forEach((b, i) => {
+    b.prevClose = i ? earlier[i - 1].close : b.open;
+    b.totalTradedValue = Math.round(b.volume * b.close);
+    b.deliveryQty = 0;
+  });
+  stock.bars = [...earlier, ...stock.bars];
+}
+
 export function makeMarket({ shapes = false } = {}) {
-  const dates = tradingDays(SESSIONS);
+  const all = tradingDays(SESSIONS + EARLIER);
+  const dates = all.slice(-SESSIONS);
   const stocks = SECTORS.map((_, i) => makeStock(i, dates));
+  if (shapes) stocks.push(...makeShapedStocks(dates));
+  stocks.forEach((stock, i) => prependHistory(stock, all.slice(0, EARLIER), i + 401));
+  // After the earlier prices are in, so that they look raw too.
   addAction(stocks[0], 70, 0.2, { actionType: 'SPLIT', purpose: 'Face Value Split (Sub-Division) - From Rs 10/- Per Share To Rs 2/- Per Share', adjustmentFactor: 5 });
   addAction(stocks[5], 120, 0.5, { actionType: 'BONUS', purpose: 'Bonus 1:1', adjustmentFactor: 0.5 });
-  if (shapes) stocks.push(...makeShapedStocks(dates));
   return { dates, stocks };
 }
 

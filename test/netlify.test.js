@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { startMockNse } from '../demo/mockNse.js';
+import { MCAP, MTF, zip } from '../demo/nseFiles.js';
 import { createHosted } from '../netlify/lib/hosted.js';
 import passwordGate from '../netlify/edge-functions/password.js';
 
@@ -131,6 +132,10 @@ test('the rest of the screens work from what is stored', async () => {
   assert.ok(detail.bars.length > 200);
   assert.ok(detail.patterns.some((p) => p.id === 'double-bottom'));
 
+  let older = (await call('/api/stock/DEMOGLASS/older')).body;
+  for (let i = 1; i < 10 && !older.complete; i++) older = (await call('/api/stock/DEMOGLASS/older')).body;
+  assert.ok(older.complete && older.bars.length > 1000, 'older prices for week and month charts');
+
   assert.deepEqual((await call('/api/watchlist/TCS', 'PUT', {})).body.symbols, ['TCS']);
   assert.deepEqual((await call('/api/watchlist/TCS', 'DELETE', {})).body.symbols, []);
   assert.equal((await call('/api/settings', 'PUT', { minPrice: 75 })).body.settings.minPrice, 75);
@@ -166,6 +171,18 @@ test('history reads saved prices together, so it stays quick on hosted storage',
   }
 });
 
+test('the NSE margin files can be added, zipped or not', async () => {
+  const add = async (name, body) => {
+    const res = await hosted.api(new Request(`${SITE}/api/margin`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(name) }, body }));
+    assert.equal(res.status, 200);
+    return res.json();
+  };
+  assert.equal((await add('mrg_trading_30122026.csv', MTF)).margin.stocks, 2);
+  assert.equal((await add('PR301226.zip', zip({ 'MCAP30122026.csv': MCAP }))).shares.stocks, 2);
+  assert.ok(blobs.data.has('margin/2026-12-30.json') && blobs.data.has('shares/2026-12-30.json'));
+  assert.equal((await call('/api/stock/DEMOAUTO')).body.margin.pct, 5);
+});
+
 test('everything saved can be downloaded', async () => {
   const csv = await call('/api/export?type=csv');
   assert.match(csv.body, /^symbol,date,close/);
@@ -173,8 +190,10 @@ test('everything saved can be downloaded', async () => {
   const all = await call('/api/export');
   assert.match(all.headers.get('content-disposition'), /attachment/);
   assert.equal(all.body.scans.length, 1);
+  assert.deepEqual([all.body.margin.length, all.body.shares.length], [1, 1]);
   assert.ok(all.body.prices.DEMOGLASS.bars.length > 200);
-  assert.deepEqual(all.body.leftOut, { scans: 0, stocks: 0 });
+  assert.ok(all.body.olderPrices.DEMOGLASS.length > 500);
+  assert.deepEqual(all.body.leftOut, { scans: 0, margin: 0, shares: 0, stocks: 0, older: 0 });
 });
 
 test('a scan near the time limit stops cleanly and says so', async () => {

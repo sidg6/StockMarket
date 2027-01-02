@@ -46,6 +46,7 @@ export function prefilter(quotes, settings, { fromLeaders = false } = {}) {
 }
 
 export const PATTERN_COUNTS = [100, 200, 500];
+export const CHART_MONTHS = 60; // how far back the week and month charts go; NSE keeps about five years
 
 /**
  * The stocks the pattern screens look through. Turnover says nothing about direction,
@@ -387,10 +388,28 @@ export class Scanner {
     }
   }
 
+  /**
+   * The prices from before a stock's stored year, back to about five years. Each call asks NSE
+   * for a few more pages, so the screen can show progress and no single request runs long.
+   */
+  async loadOlder(symbol, record, { pages = 4 } = {}) {
+    const saved = (await this.store.getOlder(symbol)) ?? { symbol, bars: [], complete: false };
+    if (saved.complete || !record.bars.length) return saved;
+    // A stored year that starts well short of a year ago means the stock listed then: there is nothing older.
+    const yearAgo = monthsBefore(record.bars.at(-1).date, this.config.historyMonths);
+    if (daysBetween(yearAgo, record.bars[0].date) > 45) return { ...saved, complete: true };
+    const since = monthsBefore(record.bars.at(-1).date, CHART_MONTHS);
+    const found = await this.nse.historyBefore(symbol, saved.bars[0]?.date ?? record.bars[0].date, { since, slackDays: 14, maxPages: pages });
+    saved.bars = [...found.bars, ...saved.bars];
+    saved.complete = found.done;
+    await this.store.putOlder(symbol, saved);
+    return saved;
+  }
+
   /** History plus today's live candle, adjusted for splits and bonuses. */
-  series(record, quote) {
+  series(record, quote, options) {
     const live = liveBar(quote, record.bars.at(-1));
-    const result = adjustBars(live ? [...record.bars, live] : record.bars, record.actions);
+    const result = adjustBars(live ? [...record.bars, live] : record.bars, record.actions, options);
     if (!record.actionsAt && hasPriceGap(record.bars)) result.warnings.push('Splits and bonuses could not be checked for this stock.');
     return { ...result, live: Boolean(live) };
   }

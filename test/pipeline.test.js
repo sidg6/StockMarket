@@ -167,3 +167,20 @@ test('serves stock detail, market, watchlist, history and export', async () => {
   const all = await get('/api/export');
   assert.ok(Object.keys(all.prices).length > 10);
 });
+
+test('older prices for long charts arrive a few pages at a time, and only once', async () => {
+  const detail = await get('/api/stock/DEMOAUTO');
+  let older = await get('/api/stock/DEMOAUTO/older');
+  assert.equal(older.complete, false, 'one call does not fetch five years');
+  for (let call = 1; call < 10 && !older.complete; call++) older = await get('/api/stock/DEMOAUTO/older');
+  assert.equal(older.complete, true);
+  assert.ok(older.bars.length > 1000, `about five years, got ${older.bars.length} days`);
+  assert.equal(new Set(older.bars.map((b) => b.date)).size, older.bars.length, 'no day twice');
+  const prices = (bars) => bars.map((b) => [b.date, b.close]);
+  assert.deepEqual(prices(older.bars.slice(-detail.bars.length)), prices(detail.bars), 'the recent days match the stock page');
+
+  const before = calls('get_stock_history');
+  await get('/api/stock/DEMOAUTO/older');
+  assert.equal(calls('get_stock_history'), before, 'saved prices are not asked for again');
+  assert.ok((await get('/api/export')).olderPrices.DEMOAUTO.length > 500);
+});

@@ -8,10 +8,12 @@ import { analyze, SYMBOL_RE } from '../shared/breakout.js';
 import { findPatterns } from '../shared/patterns.js';
 import { ROOT } from './config.js';
 import { historySummary, scanOutcome } from './history.js';
+import { addUpload, marginFor, UploadError, uploadStatus } from './margin.js';
 import { createPatternReport, latestOfAll } from './patterns.js';
 import { cleanSettings, PATTERN_COUNTS } from './scanner.js';
 
 const PUBLIC = path.join(ROOT, 'public');
+const MAX_UPLOAD = 8e6; // NSE's files are far smaller
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.map': 'application/json' };
 
 class HttpError extends Error {
@@ -44,6 +46,25 @@ async function readBody(req) {
     return text ? JSON.parse(text) : {};
   } catch {
     throw new HttpError(400, 'Invalid JSON');
+  }
+}
+
+/** A file added on the Data tab, sent as it is, with its name in a header. */
+async function readUploadBody(req) {
+  // As above: another website can't send these headers without a preflight.
+  const name = req.headers['x-file-name'];
+  if (req.headers['content-type'] !== 'application/octet-stream' || !name) throw new HttpError(415, 'Send the file and its name');
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > MAX_UPLOAD) throw new HttpError(413, 'That file is too large to be one of the NSE files');
+    chunks.push(chunk);
+  }
+  try {
+    return { buffer: Buffer.concat(chunks), name: path.basename(decodeURIComponent(name)).slice(0, 120) };
+  } catch {
+    throw new HttpError(400, "The file's name can't be read");
   }
 }
 
@@ -98,10 +119,14 @@ export function createApp({ config, store, nse, scanner, clients }) {
     return body;
   }
 
+  // Whichever scan ran last tells which day it is.
+  const tradingDay = async (scan) => scan?.tradingDate ?? scanner.partial?.tradingDate ?? (await nse.breadth()).date;
+  const quoteFor = async (symbol, scan) => scanner.quotes.get(symbol) ?? (scan ? (await store.getMarket(scan.date)).find((q) => q.symbol === symbol) : null);
+  const adjustments = (applied) => applied.map((a) => ({ exDate: a.exDate, purpose: a.purpose || a.type, multiplier: a.multiplier }));
+
   async function stockDetail(symbol) {
-    // Whichever scan ran last tells which day it is.
     const scan = await latestOfAll(store);
-    const tradingDate = scan?.tradingDate ?? scanner.partial?.tradingDate ?? (await nse.breadth()).date;
+    const tradingDate = await tradingDay(scan);
     let record;
     const notes = [];
     try {
@@ -111,8 +136,7 @@ export function createApp({ config, store, nse, scanner, clients }) {
       if (!record) throw new HttpError(502, `Couldn't load ${symbol}: ${err.message}`);
       notes.push(`Showing saved prices. NSE could not be reached: ${err.message}`);
     }
-    const quote = scanner.quotes.get(symbol) ?? (scan ? (await store.getMarket(scan.date)).find((q) => q.symbol === symbol) : null);
-    const { bars, warnings, applied, live } = scanner.series(record, quote);
+    const { bars, warnings, applied, live } = scanner.series(record, await quoteFor(symbol, scan));
     return {
       symbol,
       live,
@@ -121,9 +145,28 @@ export function createApp({ config, store, nse, scanner, clients }) {
       patterns: findPatterns(bars),
       actions: [...record.actions].sort((a, b) => b.exDate.localeCompare(a.exDate)).slice(0, 12),
       actionsKnown: Boolean(record.actionsAt),
-      adjusted: applied.map((a) => ({ exDate: a.exDate, purpose: a.purpose || a.type, multiplier: a.multiplier })),
+      adjusted: adjustments(applied),
       warnings: [...notes, ...warnings],
+      margin: await marginFor(store, symbol),
     };
+  }
+
+  /** The longer history behind the week and month charts. Asked for again until it says complete. */
+  async function olderDetail(symbol) {
+    const scan = await latestOfAll(store);
+    let record = await store.getSymbol(symbol);
+    if (!record?.bars.length || !record.actionsAt) record = await scanner.loadSymbol(symbol, await tradingDay(scan), { wantActions: true });
+    let older;
+    try {
+      older = await scanner.loadOlder(symbol, record);
+    } catch (err) {
+      throw new HttpError(502, `Couldn't load older prices for ${symbol}: ${err.message}`);
+    }
+    // Saved prices for a day the stored year also has give way to the newer copy.
+    const merged = new Map([...older.bars, ...record.bars].map((b) => [b.date, b]));
+    const all = { ...record, bars: [...merged.values()].sort((a, b) => a.date.localeCompare(b.date)) };
+    const { bars, warnings, applied } = scanner.series(all, await quoteFor(symbol, scan), { checkLast: Infinity });
+    return { symbol, bars, complete: older.complete, adjusted: adjustments(applied), warnings };
   }
 
   const routes = [
@@ -146,7 +189,19 @@ export function createApp({ config, store, nse, scanner, clients }) {
     ['GET', /^\/api\/quick\/latest$/, async () => ({ scan: await store.getQuick() })],
     ['GET', /^\/api\/patterns$/, patternReport],
     ['GET', /^\/api\/stock\/([^/]+)$/, ({ match }) => stockDetail(symbolFrom(match[1]))],
+    ['GET', /^\/api\/stock\/([^/]+)\/older$/, ({ match }) => olderDetail(symbolFrom(match[1]))],
     ['GET', /^\/api\/market$/, readMarket],
+    ['GET', /^\/api\/margin$/, () => uploadStatus(store)],
+    ['POST', /^\/api\/margin$/, async ({ req }) => {
+      const { buffer, name } = await readUploadBody(req);
+      try {
+        const added = await addUpload(store, buffer, name);
+        return { added, ...(await uploadStatus(store)) };
+      } catch (err) {
+        if (err instanceof UploadError) throw new HttpError(400, err.message);
+        throw err;
+      }
+    }],
     ['GET', /^\/api\/search$/, async ({ url }) => {
       const q = (url.searchParams.get('q') ?? '').trim().slice(0, 40);
       return { results: q.length < 2 ? [] : await nse.search(q) };
@@ -180,9 +235,12 @@ export function createApp({ config, store, nse, scanner, clients }) {
       const scan = await store.latestScan();
       return send(req, res, 200, toCsv(scan), 'text/csv', attach(`breakout-scan-${scan?.date ?? 'empty'}.csv`));
     }
-    const all = { exportedAt: new Date().toISOString(), watchlist: await store.getWatchlist(), settings: await store.getSettings(), breadth: await store.getBreadth(), scans: [], prices: {} };
+    const all = { exportedAt: new Date().toISOString(), watchlist: await store.getWatchlist(), settings: await store.getSettings(), breadth: await store.getBreadth(), scans: [], margin: [], shares: [], prices: {}, olderPrices: {} };
     for (const date of await store.scanDates()) all.scans.push(await store.getScan(date));
+    for (const date of await store.marginDates()) all.margin.push(await store.getMargin(date));
+    for (const date of await store.shareDates()) all.shares.push(await store.getShares(date));
     for (const symbol of await store.symbols()) all.prices[symbol] = await store.getSymbol(symbol);
+    for (const symbol of await store.olderSymbols()) all.olderPrices[symbol] = (await store.getOlder(symbol)).bars;
     return send(req, res, 200, all, 'application/json', attach('breakout-desk-data.json'));
   }
 

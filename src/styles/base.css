@@ -26,8 +26,11 @@
   --down: #bb3a2a;
   --up-mark: #0a8060;
   --down-mark: #c8402f;
-  --sma50: #257de0;
-  --sma200: #d1499b;
+  /* Average lines and bands, in the order they are taken. */
+  --series-a: #257de0;
+  --series-b: #d1499b;
+  --series-c: #6b46c1;
+  --series-d: #c2620e;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -51,8 +54,10 @@
     --down: #f4806e;
     --up-mark: #2bb38a;
     --down-mark: #ef6b57;
-    --sma50: #3f93ee;
-    --sma200: #dd5a9f;
+    --series-a: #3f93ee;
+    --series-b: #dd5a9f;
+    --series-c: #9a7bea;
+    --series-d: #d9822b;
   }
 }
 :root[data-theme='dark'] {
@@ -75,8 +80,10 @@
   --down: #f4806e;
   --up-mark: #2bb38a;
   --down-mark: #ef6b57;
-  --sma50: #3f93ee;
-  --sma200: #dd5a9f;
+  --series-a: #3f93ee;
+  --series-b: #dd5a9f;
+  --series-c: #9a7bea;
+  --series-d: #d9822b;
 }
 
 *, *::before, *::after { box-sizing: border-box; }

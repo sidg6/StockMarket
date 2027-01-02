@@ -25,6 +25,10 @@ const asDate = (iso) => new Date(`${iso}T00:00:00Z`);
 export const day = (iso) => (iso ? dayMonth.format(asDate(iso)) : '–');
 export const fullDay = (iso) => (iso ? full.format(asDate(iso)) : '–');
 export const month = (iso) => monthOnly.format(asDate(iso));
+const monthShortYear = dates({ month: 'short', year: '2-digit' });
+const monthFullYear = dates({ month: 'long', year: 'numeric' });
+export const monthAndYear = (iso) => monthShortYear.format(asDate(iso));
+export const longMonth = (iso) => monthFullYear.format(asDate(iso));
 export const tone = (v) => (v > 0 ? 'up' : v < 0 ? 'down' : '');
 
 // A moment in the viewer's own time zone, such as 10:05 am.

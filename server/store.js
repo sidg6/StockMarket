@@ -1,7 +1,10 @@
 // Everything fetched is kept as plain JSON files, so it can be read, backed up or moved.
 //   data/bars/SYMBOL.json       daily prices and corporate actions
+//   data/older/SYMBOL.json      earlier prices, for stocks looked at on a week or month chart
 //   data/scans/DATE.json        that day's scan results
 //   data/market/DATE.json       that day's full market list
+//   data/margin/DATE.json       margin funding by stock, from NSE files added on the Data tab
+//   data/shares/DATE.json       each company's number of shares, from the same place
 //   data/quick.json             the latest quick scan
 //   data/patterns.json          when the pattern screens last downloaded prices
 //   data/breadth.json           advances and declines by day
@@ -68,6 +71,19 @@ export class Store {
     return this.write(`bars/${encodeURIComponent(symbol)}.json`, record);
   }
 
+  /** Prices from before the stored year. Kept apart, so scans and screens read no more than they need. */
+  getOlder(symbol) {
+    return this.read(`older/${encodeURIComponent(symbol)}.json`, null);
+  }
+
+  putOlder(symbol, record) {
+    return this.write(`older/${encodeURIComponent(symbol)}.json`, record);
+  }
+
+  async olderSymbols() {
+    return (await this.names('older')).map((n) => decodeURIComponent(n)).sort();
+  }
+
   scanDates() {
     return this.#dates('scans');
   }
@@ -107,6 +123,30 @@ export class Store {
 
   putMarket(date, rows) {
     return this.write(`market/${date}.json`, rows);
+  }
+
+  marginDates() {
+    return this.#dates('margin');
+  }
+
+  getMargin(date) {
+    return DATE_RE.test(date) ? this.read(`margin/${date}.json`, null) : Promise.resolve(null);
+  }
+
+  putMargin(report) {
+    return this.write(`margin/${report.date}.json`, report);
+  }
+
+  shareDates() {
+    return this.#dates('shares');
+  }
+
+  getShares(date) {
+    return DATE_RE.test(date) ? this.read(`shares/${date}.json`, null) : Promise.resolve(null);
+  }
+
+  putShares(counts) {
+    return this.write(`shares/${counts.date}.json`, counts);
   }
 
   getBreadth() {

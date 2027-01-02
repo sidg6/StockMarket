@@ -126,13 +126,71 @@ folder, so nothing is downloaded twice.
 
 | Tab | What it shows |
 | --- | --- |
-| Scanner | **Quick scan:** New 52-week high, Within 2% of high, Up 3% or more, with price and turnover limits. **Full scan:** quick screens (Breakouts, 52-week highs, Volume surge, Tight base, About to break, Everything) and filters. Tap a stock for its chart, ceilings, numbers and corporate actions. |
+| Scanner | **Quick scan:** New 52-week high, Within 2% of high, Up 3% or more, with price and turnover limits. **Full scan:** quick screens (Breakouts, 52-week highs, Volume surge, Tight base, About to break, Everything) and filters. Tap a stock for its [chart](#the-stock-chart), [margin funding](#margin-funding), ceilings, numbers and corporate actions. |
 | Bullish | Double and triple bottom, inverse head and shoulders, cup and handle, triangles, falling wedge, bull flag, and three candle patterns. |
 | Bearish | Double and triple top, head and shoulders, inverted cup and handle, triangles, rising wedge, bear flag, and three candle patterns. |
 | Watchlist | Stocks you starred, with figures from whichever scan ran last. They are included in every scan. |
 | Market | How many stocks rose and fell, gainers, losers, most traded. |
 | History | What happened after each earlier breakout the app recorded. |
-| Data | Where the data is, downloads (JSON, CSV), scan settings, NSE connection status. |
+| Data | Where the data is, downloads (JSON, CSV), adding NSE's [margin files](#margin-funding), scan settings, NSE connection status. |
+
+## The stock chart
+
+Tap any stock to open its chart.
+
+- **Candle size:** Day, Week or Month, with a period switch beside it. Everything on the chart is
+  worked out from the candles you pick. NSE's MCP servers have daily prices only, so there are no
+  minute or hour charts.
+- **Indicators:** click or tap the chart (or press **Indicators**). A column opens beside it; on a
+  phone it is a sheet at the bottom. Add or remove support and resistance, moving average, exponential
+  average, Bollinger Bands, Supertrend, volume, RSI and MACD, and change their lengths. Up to four
+  average and band lines fit at once. Your choices are remembered in that browser.
+- **Older prices:** the first week or month chart of a stock downloads up to 5 years from NSE, about
+  20 requests, and saves them. A day chart with a long average (such as SMA 200) gets one year more.
+- **Newly listed shares:** the chart starts on the listing day. The score, ceilings and patterns need
+  21 trading days (about a month), support and resistance lines need 10 candles, and an average needs
+  as many candles as its length. A full scan leaves such a share out until it has 21 days. The quick
+  scan treats it like any other share.
+
+### Support and resistance
+
+The lines are drawn automatically from where price turned before:
+
+1. A **swing high** is a candle whose high is above the highs of the candles on each side of it:
+   price took resistance there. A **swing low** is the mirror: price took support there. By default
+   2 to 5 candles on each side, more on a longer period. You can set the number yourself.
+2. Turns at nearly the same price make one level. "Nearly" is a little over half the height of a
+   typical candle (at least 0.6%, at most 8%), so each candle size gets a width that suits it.
+3. A level needs two turns. If there is none on one side, the nearest single turn is drawn dashed.
+4. Above the last close a level is **resistance**, below it **support**, whatever it was before.
+5. Up to 3 on each side (1 to 5 in the settings), preferring levels with more and newer turns that
+   are near the price.
+
+The dots are the turns, and the table under the chart says how often price turned down or bounced up
+at each line. This is the common swing-point method. It describes the past and does not predict what
+price will do. The rules are in `shared/levels.js`.
+
+## Margin funding
+
+Under a stock's chart: **what percent of the company's shares are margin funded**, which means
+bought with money lent by brokers. NSE's data service (MCP) doesn't have this. NSE publishes it as
+files on its website, and its [terms of use](https://www.nseindia.com/static/nse-terms-of-use)
+don't let a program download from there, so you add the files by hand:
+
+1. Open [All Reports](https://www.nseindia.com/all-reports) on nseindia.com.
+2. Download **CM - Margin Trading Disclosure**. A new one comes every trading day, a day late.
+3. Download **CM - Bhavcopy (PR.zip)**. It has each company's number of shares. Needed the first
+   time, then now and then, and after a split or bonus.
+4. In the app, open the **Data** tab and press **Add files**. Keep the names NSE gave them: they say
+   which day the file is for. Zipped or unzipped CSV files both work.
+
+The percent is *shares funded ÷ all shares of the company*. Also shown: the number of shares, the
+money lent on them and the date of the report. A stock the report doesn't list shows 0%. The figure
+covers NSE only; BSE reports its own.
+
+**Not yet tried with a real NSE file.** The reader (`server/margin.js`) was written from descriptions
+of the files and tested with made-up ones. If it refuses a file, the message shows how the file
+starts: send that, or the file itself, to have the reader fixed.
 
 ## Bullish and Bearish patterns
 
@@ -202,10 +260,13 @@ on unusual volume: open the stock to see that.
 Everything is plain JSON in the `data/` folder. Back up that folder to keep your history.
 
     data/bars/SYMBOL.json      daily prices and corporate actions
+    data/older/SYMBOL.json     older daily prices, for week and month charts
     data/quick.json            the latest quick scan
     data/patterns.json         when Find patterns last ran
     data/scans/DATE.json       that day's scan results
     data/market/DATE.json      that day's full market list
+    data/margin/DATE.json      margin funding by stock, from the files you added
+    data/shares/DATE.json      each company's number of shares, from the same place
     data/breadth.json          rises and falls by day
     data/watchlist.json        your watchlist
     data/settings.json         scan settings
@@ -237,7 +298,8 @@ NSE's server is free and shared, so please don't raise the request limits much.
 
     server/    NSE client, scanner, storage, HTTP API (server/nse.js is the only file that knows NSE's formats)
     netlify/   the same server as Netlify functions, with Netlify Blobs for storage
-    shared/    breakout rules, pattern rules, indicators, split and bonus adjustment
+    shared/    breakout rules, pattern rules, indicators, support and resistance, week and month
+               candles, split and bonus adjustment
     src/       React app: components/, tabs/, styles/
     demo/      sample NSE server with made-up stocks
     test/      tests
@@ -252,6 +314,7 @@ page cannot call them directly.
   advice, commercial products or redistribution. Keep the app to yourself and don't put it on a
   public website. Read NSE's [terms of use](https://www.nseindia.com/static/nse-terms-of-use).
 - Live prices are 1 to 3 minutes behind.
+- Charts are Day, Week and Month only, and go back about 5 years at most.
 - NSE's history is not adjusted for splits or bonus issues. The app adjusts for both using
   corporate actions, and warns about other large price jumps. It does not adjust for dividends,
   rights issues or demergers.

@@ -35,7 +35,7 @@ export function hasPriceGap(bars) {
   });
 }
 
-export function adjustBars(bars, actions = []) {
+export function adjustBars(bars, actions = [], { checkLast = 260 } = {}) {
   const out = bars.map((b) => ({ ...b }));
   const events = new Map();
   for (const action of actions) {
@@ -62,7 +62,7 @@ export function adjustBars(bars, actions = []) {
   }
 
   const warnings = [];
-  for (let i = Math.max(1, out.length - 260); i < out.length; i++) {
+  for (let i = Math.max(1, out.length - checkLast); i < out.length; i++) {
     const ratio = out[i].close / out[i - 1].close;
     if (ratio < 0.65 || ratio > 1.6) {
       warnings.push(`Unexplained price jump on ${out[i].date}. Check for a corporate action.`);

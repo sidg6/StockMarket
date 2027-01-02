@@ -106,7 +106,46 @@ td .tag { vertical-align: 1px; }
 .segmented button[aria-pressed='true'] { background: var(--primary-bg); color: var(--primary-ink); }
 
 .chart { margin: 0; }
-.chart-area svg { display: block; touch-action: pan-y; }
+.chart-area svg { display: block; touch-action: pan-y; cursor: crosshair; }
+/* Browsers also ring a drawing when it is clicked or tapped. The ring is for keyboard use only. */
+.chart-area svg:focus:not(:focus-visible) { outline: none; }
+.chart-hint { margin: 6px 0 0; }
+.readout.values { margin-top: -4px; }
+.readout.values .key { width: 12px; margin-right: 5px; }
+
+/* The chart's controls, and the indicator column that opens beside it. */
+.drawer.wide { width: min(1080px, 100%); }
+.chart-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+.chart-tools .segmented { margin: 0; }
+.chart-tools .btn { margin-left: auto; }
+.chart-tools .btn[aria-expanded='true'] { border-color: var(--primary-bg); background: var(--primary-bg); color: var(--primary-ink); }
+.chart-layout { scroll-margin-top: 8px; }
+.chart-layout.open { display: grid; grid-template-columns: minmax(0, 1fr) 248px; gap: 18px; align-items: start; }
+.chart-column { min-width: 0; }
+/* The column stays in view under the stock's name and scrolls on its own when it is long. */
+.indicators { position: sticky; top: 96px; max-height: calc(100dvh - 104px); overflow-y: auto; padding-left: 16px; border-left: 1px solid var(--line); }
+.indicators-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 8px; background: var(--surface); }
+.indicators-head h3 { margin: 0; }
+.indicators h4 { margin: 14px 0 6px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.indicators ul { margin: 0; padding: 0; list-style: none; }
+.indicators li + li { margin-top: 6px; }
+.on-chart li { padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); }
+.on-chart-name { display: flex; align-items: center; gap: 4px; font-size: 13px; }
+.on-chart-name b { flex: 1; }
+.on-chart-name .text-btn { font-size: 12px; }
+.params { display: flex; flex-wrap: wrap; gap: 6px 10px; margin-top: 6px; }
+.params label { display: grid; gap: 2px; color: var(--muted); font-size: 12px; }
+.params input { width: 86px; padding: 3px 6px; }
+.on-chart .fine { margin: 6px 0 0; font-size: 12px; }
+.add-list button { display: grid; gap: 1px; width: 100%; padding: 7px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); text-align: left; cursor: pointer; }
+.add-list button:hover:not(:disabled) { border-color: var(--ink); }
+.add-list button:disabled { border-style: dashed; opacity: 0.6; cursor: default; }
+.add-list b { font-size: 13px; }
+.add-list span { color: var(--muted); font-size: 12px; }
+.level-list table { margin-bottom: 10px; table-layout: fixed; }
+.level-list th:first-child, .level-list td:first-child { width: 34%; }
+.level-list th:nth-child(2), .level-list td:nth-child(2) { width: 18%; }
+.level-list .state { margin-left: 6px; }
 .readout { display: flex; flex-wrap: wrap; gap: 2px 14px; min-height: 20px; margin-bottom: 8px; color: var(--muted); font-size: 13px; }
 .readout b { color: var(--ink); font-weight: 600; }
 .readout-date { color: var(--ink); font-weight: 600; }
@@ -115,18 +154,43 @@ td .tag { vertical-align: 1px; }
 .candle line { stroke-width: 1; }
 .candle.up line, .candle.up rect { stroke: var(--up-mark); fill: var(--surface); }
 .candle.down line, .candle.down rect { stroke: var(--down-mark); fill: var(--down-mark); }
-.candle.up rect.volume { stroke: none; fill: var(--up-mark); opacity: 0.4; }
-.candle.down rect.volume { stroke: none; fill: var(--down-mark); opacity: 0.4; }
-.average { fill: none; stroke-width: 1.8; stroke-linejoin: round; }
-.average.sma50 { stroke: var(--sma50); }
-.average.sma200 { stroke: var(--sma200); }
+.volume.up, .hist.up { fill: var(--up-mark); opacity: 0.4; }
+.volume.down, .hist.down { fill: var(--down-mark); opacity: 0.4; }
+.line { fill: none; stroke-width: 1.8; stroke-linejoin: round; }
+.line.c0 { stroke: var(--series-a); }
+.line.c1 { stroke: var(--series-b); }
+.line.c2 { stroke: var(--series-c); }
+.line.c3 { stroke: var(--series-d); }
+.line.middle { stroke-dasharray: 3 3; stroke-width: 1.2; }
+.line.trend { stroke-width: 2.2; }
+.line.trend.rising { stroke: var(--up-mark); }
+.line.trend.falling { stroke: var(--down-mark); }
+.guide { stroke: var(--line-strong); stroke-width: 1; stroke-dasharray: 3 3; }
+.pane-name { fill: var(--muted); font-size: 11px; font-weight: 600; }
+
+/* Support and resistance: a faint zone, a line, a dot at each turn and a price tag on the scale. */
+.level-zone { opacity: 0.13; }
+.level line { stroke-width: 1.4; opacity: 0.85; }
+.level line.once { stroke-dasharray: 2 4; }
+.level circle { stroke: var(--surface); stroke-width: 1.5; }
+.level-tag text { fill: var(--surface); font-size: 11px; font-weight: 600; }
+.level-zone.support, .level.support circle, .level-tag.support rect { fill: var(--up-mark); }
+.level-zone.resistance, .level.resistance circle, .level-tag.resistance rect { fill: var(--down-mark); }
+.level.support line { stroke: var(--up-mark); }
+.level.resistance line { stroke: var(--down-mark); }
 line.ceiling { stroke: var(--gold-line); stroke-width: 1.8; stroke-dasharray: 6 4; }
 .ceiling-label { fill: var(--gold-text); stroke: var(--surface); stroke-width: 4px; paint-order: stroke; font-size: 12px; font-weight: 600; }
 .crosshair { stroke: var(--ink); stroke-width: 1; opacity: 0.55; }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; color: var(--muted); font-size: 12px; }
 .key { display: inline-block; width: 16px; margin-right: 6px; border-top: 2px solid; vertical-align: middle; }
-.key.sma50 { border-color: var(--sma50); }
-.key.sma200 { border-color: var(--sma200); }
+.key.c0, .key.rsi, .key.macd { border-color: var(--series-a); }
+.key.c1 { border-color: var(--series-b); }
+.key.c2 { border-color: var(--series-c); }
+.key.c3 { border-color: var(--series-d); }
+.key.support { border-color: var(--up-mark); }
+.key.resistance { border-color: var(--down-mark); }
+.key.levels, .key.supertrend { height: 6px; border-top-color: var(--down-mark); border-bottom: 2px solid var(--up-mark); }
+.key.volume { height: 8px; border: 0; background: var(--line-strong); }
 .key.ceiling { border-color: var(--gold-line); border-top-style: dashed; }
 .key.box { width: 9px; height: 12px; border: 1.5px solid; vertical-align: -2px; }
 .key.box.up { border-color: var(--up-mark); }
@@ -137,6 +201,8 @@ line.ceiling { stroke: var(--gold-line); stroke-width: 1.8; stroke-dasharray: 6 
 .plain td { padding: 7px 10px 7px 0; border-bottom: 1px solid var(--line); }
 .scroll-x { overflow-x: auto; }
 .table-view summary { margin: 12px 0 8px; color: var(--accent); font-size: 13px; cursor: pointer; }
+.funding p { margin: 0 0 4px; }
+.funding b { margin-right: 8px; font-size: 28px; font-weight: 800; line-height: 1.2; }
 .facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 0 20px; margin: 0; }
 .facts div { padding: 8px 0; border-bottom: 1px solid var(--line); }
 .facts dt { color: var(--muted); font-size: 12px; }
@@ -190,6 +256,15 @@ line.ceiling { stroke: var(--gold-line); stroke-width: 1.8; stroke-dasharray: 6 
 .search-results button { display: flex; justify-content: space-between; width: 100%; padding: 9px 12px; border: 0; background: none; cursor: pointer; }
 .search-results button:hover { background: var(--surface-2); }
 .empty-result { padding: 9px 12px; color: var(--muted); }
+.steps { max-width: 70ch; padding-left: 20px; }
+.steps li + li { margin-top: 4px; }
+.file-pick { position: relative; }
+.file-pick input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.file-pick:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.file-pick.busy { opacity: 0.55; cursor: default; }
+.added { margin: 10px 0; padding: 0; list-style: none; }
+.added:empty { margin: 0 0 12px; }
+.added .notice { margin-bottom: 6px; overflow-wrap: anywhere; }
 .settings { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 16px; align-items: start; }
 .settings .span { grid-column: 1 / -1; }
 .saved { margin-left: 12px; font-size: 13px; }

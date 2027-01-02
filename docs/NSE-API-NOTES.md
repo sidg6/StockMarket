@@ -1,6 +1,6 @@
 # Breakout Desk: project notes
 
-Reference for future work. Written 28 December 2026, updated 30 December 2026.
+Reference for future work. Written 28 December 2026, updated 2 January 2027.
 
 ## The request
 
@@ -8,7 +8,10 @@ A custom platform for finding breakout stocks: React, CSS for styling, several t
 responsive, using the APIs at https://www.nseindia.in/nse-mcp, and keeping the data for later.
 
 Added 28 December: bullish and bearish tabs with technical patterns such as double bottom and double
-top. Added 29 December: deploy it on Netlify, with step-by-step instructions.
+top. Added 29 December: deploy it on Netlify, with step-by-step instructions. Added 31 December:
+automatic support and resistance lines, an indicator column that opens on clicking the chart, and
+calculations that follow the chart's timeframe. Also 31 December: on a stock's page, show what
+percent of its shares are margin funded.
 
 ## Status
 
@@ -16,10 +19,12 @@ top. Added 29 December: deploy it on Netlify, with step-by-step instructions.
   server, sample mode.
 - Code: `breakout-desk.zip`, delivered in the chat on 28 December 2026, and updated the same day to
   make scanning faster, then to add the quick scan. Updated 29 December with the Bullish and Bearish
-  tabs, and 30 December to run on Netlify. The source is not stored in this project, so attach the
-  newest zip when asking for changes.
-- The sample-data preview was updated on 29 December with the quick scan and the pattern tabs. It
-  shows made-up stocks and cannot scan.
+  tabs, 30 December to run on Netlify, 31 December with the new stock chart, and 2 January 2027
+  with margin funding, and again that day so that newly listed shares get a chart. The source is
+  not stored in this project, so attach the newest zip when asking for changes.
+- The sample-data preview was updated on 29 December with the quick scan and the pattern tabs, and
+  on 31 December with the new stock chart, and 2 January 2027 with margin funding. It shows made-up
+  stocks and cannot scan.
 - Sample-data preview (private, made-up stocks): https://claude.ai/artifact/5uNVBteJx7t7HGgF2KJKNu
 - Tested against a sample server only. **Never run against NSE's real servers**, because the
   build environment could not reach them. First job on any machine: `node scripts/check-nse.js`.
@@ -158,6 +163,66 @@ The user asked for bullish and bearish tabs with patterns such as double bottom 
 - Tested on made-up shapes (`demo/shapes.js`), one for each pattern, not on real NSE prices. The
   tolerances may need tuning once real charts are looked at.
 
+## Stock chart: support and resistance, indicators, timeframes
+
+Asked on 31 December 2026: "Add the automatic support and resistance line. When user click on the
+chart create a indicator column where user can add indicator on chart. Use the reference logic for
+automatic support and resistance from past data using where it takes support and where it takes
+resistance. Make sure the calculation will be based on timeframe we select in chart."
+
+- **Timeframes are Day, Week and Month** (`shared/timeframes.js`), built from daily candles, because
+  NSE's tools have nothing shorter. Weeks start on Monday; the candle still forming is included.
+- **Support and resistance** (`shared/levels.js`): swing highs and lows (the pivot method used by
+  common chart tools), turns within a zone of about 0.6 typical candle grouped into one level, two
+  turns or more, resistance above the last close and support below. Worked out from the candles on
+  screen, so both candle size and period change the lines. The tolerances are choices made here,
+  not a standard, and were tried only on made-up prices.
+- **Indicators** (`src/chartIndicators.js`): support and resistance, SMA, EMA, Bollinger Bands,
+  Supertrend, volume, RSI, MACD. The chart and its column are drawn by the app itself (no chart
+  library). Choices are kept in the browser.
+- **Longer history** is stored apart from the scan's year (`data/older/SYMBOL.json`, or the same key
+  in Netlify Blobs) and fetched only when a chart needs it: `GET /api/stock/:symbol/older`, four
+  history requests (about a year) a call, up to 5 years. Scans and pattern tabs don't use it.
+- Ceilings and chart patterns are day-based, so they are drawn on the Day chart only.
+
+## Newly listed shares (fixed 2 January 2027)
+
+- Reported by the user: no chart for a recent IPO, TMCINDIA (TMC Transformers), listed 11 December
+  2026 (https://www.chittorgarh.com/ipo/tmc-transformers-india-ipo/3177/), so about 15 trading days.
+- Cause: the app's own rule, not NSE. The stock page drew nothing under 21 sessions
+  (`MIN_SESSIONS` in `shared/breakout.js`).
+- Now the chart is drawn from the first day. The page says which figures wait for 21 days. Full scan
+  still leaves such shares out, because the score needs the 21 days.
+- NSE's older pages don't exist for a new listing. If NSE answers them with an error, the prices
+  already received are kept (`server/nse.js`, `history`). A dropped connection still counts as a
+  failure. The longer-history call asks NSE nothing for a share that listed less than about ten
+  months ago.
+- Not verified: what NSE really replies for months before a listing.
+
+## Margin funding (added 2 January 2027)
+
+- **NSE's MCP servers have no margin trading (MTF) data,** no share counts and no market cap.
+- **NSE's website has it, but forbids automated collection** (Terms of Use, clause 9: no systematic
+  or automated data collection, scraping or harvesting). So the app never downloads from the
+  website. The user downloads two files and adds them on the Data tab (`POST /api/margin`).
+- Files, from https://www.nseindia.com/all-reports:
+  - "CM - Margin Trading Disclosure": `mrg_trading_DDMMYYYY.csv`, often zipped, published by the end
+    of the next trading day. Four summary lines in Rs lakh (opening, fresh, liquidated, closing),
+    then a row per symbol with quantity financed and amount financed. A corrected file has two
+    blocks side by side; the right-hand one counts.
+  - "CM - Bhavcopy (PR.zip)": `PRddmmyy.zip`, holding `mcapddmmyyyy.csv` with Symbol, Series and
+    Issue Size (number of shares), among others.
+- **Percent = shares financed / issue size x 100.** Not amount / market cap, which would understate
+  it: the buyer pays part of the price. The share count used is the one from the report's day, or
+  the nearest before it, so a later split or bonus can't distort the figure.
+- Code: `server/margin.js` (reading), `server/zip.js`, `data/margin/DATE.json`,
+  `data/shares/DATE.json`. Every day added is kept and is in the JSON download, so a history or a
+  trend of margin funding could be shown later.
+- **The real column names of the margin file have not been seen.** The reader looks for a symbol
+  column, a quantity column and an amount column, and was tested with made-up files. Ask the user
+  for one real file.
+- NSE's figure covers NSE only. BSE reports margin funding separately.
+
 ## Netlify
 
 Asked on 29 December 2026. Steps are in the README under "Put it on Netlify".
@@ -191,14 +256,19 @@ Asked on 29 December 2026. Steps are in the README under "Put it on Netlify".
    and says so in the terminal.
 6. On Netlify: that NSE accepts its servers, that a private project lets the app call its own
    functions, and how many credits a day of use costs.
+7. That the margin file reader matches NSE's real "Margin Trading Disclosure" and `mcap` files.
+8. That a newly listed share opens with real NSE replies.
 
 ## Ideas for later
 
 - Tune the pattern rules against real charts the user disagrees with, and back-test them.
+- Tune the support and resistance zone width the same way.
 - Weekly-chart patterns, from the same saved history.
 - Volume surge in the quick scan at no extra cost, from the market lists saved on earlier days
   (needs about 20 trading days of scans).
 - Sector and index filters, and strength against the Nifty (`get_stock_vs_index`).
+- Margin funding over time on the stock page, from the days already added, and a screen of stocks
+  where it is high or rising.
 - Back-test the score on the saved history, or on five years of NSE history.
 - Alerts when a watched stock breaks its ceiling.
 
@@ -214,3 +284,8 @@ Asked on 29 December 2026. Steps are in the README under "Put it on Netlify".
 - https://docs.netlify.com/build/data-and-storage/netlify-blobs/
 - https://docs.netlify.com/manage/security/secure-access-to-sites/project-visibility/
 - https://docs.netlify.com/manage/billing/billing-for-credit-based-plans/how-credits-work/
+- https://www.tradingview.com/script/KtjDlLNe-Auto-Support-Resistance/ (the swing-point method)
+- https://www.nseindia.com/all-reports and https://www.nseindia.com/static/nse-terms-of-use
+- https://www.cse-india.com/upload/upload/Nov_3020221.pdf (SEBI's disclosure format for MTF)
+- https://nsearchives.nseindia.com/web/mediaattachment/2025-11/EOD_CM_20251120105001.pdf (NSE file layouts, mcap among them)
+- https://tipsheet.markets/methods/mtf_detail/ and https://github.com/sucaanalytics-max/ExchangesDash/pull/42 (how the MTF file is laid out)

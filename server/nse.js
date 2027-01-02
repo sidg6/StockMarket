@@ -2,7 +2,7 @@
 // Argument names are matched against each tool's published input schema at run time,
 // and replies are read by looking for known field names, so small changes don't break it.
 
-import { dayBefore, istDate, toIsoDate } from './dates.js';
+import { dayBefore, daysBetween, istDate, monthsBefore, todayIst, toIsoDate } from './dates.js';
 import { withRetry } from './limiter.js';
 import { McpError } from './mcpClient.js';
 import { SYMBOL_RE } from '../shared/breakout.js';
@@ -242,12 +242,16 @@ export class NseData {
     const goal = since && new Date(Date.parse(since) + slackDays * 86400000).toISOString().slice(0, 10);
     const bars = new Map();
     let endDate = 'today';
+    let justListed = false; // the first three months start late, so the stock is new
     for (let page = 0; page < maxPages; page++) {
       let payload;
       try {
         payload = await this.call('eod', 'get_stock_history', { symbol, months: 3, endDate });
       } catch (err) {
-        if (page > 0 && /not found|no data/i.test(err.message)) break; // before listing or 5-year limit
+        // Before listing or NSE's 5-year limit. For a new stock, whatever NSE answers about
+        // the months before it listed, there is nothing there to lose. A dropped connection
+        // is not an answer, so it still fails and is tried again later.
+        if (page > 0 && ((justListed && !err.transient) || /not found|no data/i.test(err.message))) break;
         throw err;
       }
       const rows = normalizeBars(payload);
@@ -255,10 +259,42 @@ export class NseData {
       for (const bar of rows) bars.set(bar.date, bar);
       if (bars.size === before) break;
       const oldest = rows.reduce((min, b) => (b.date < min ? b.date : min), rows[0].date);
+      if (page === 0) justListed = daysBetween(monthsBefore(todayIst(), 3), oldest) > 21;
       if (goal && oldest <= goal) break;
       endDate = payload.next_end_date ?? dayBefore(oldest);
     }
     return [...bars.values()].sort((a, b) => a.date.localeCompare(b.date));
+  }
+
+  /**
+   * Daily bars from before `date`, a few three-month pages at a time, for the longer charts.
+   * `done` says there is nothing more to ask for: `since` is reached, or NSE has nothing older.
+   */
+  async historyBefore(symbol, date, { since, slackDays = 0, maxPages = 4 }) {
+    const goal = new Date(Date.parse(since) + slackDays * 86400000).toISOString().slice(0, 10);
+    const bars = new Map();
+    let endDate = dayBefore(date);
+    let done = date <= goal;
+    for (let page = 0; page < maxPages && !done; page++) {
+      let payload;
+      try {
+        payload = await this.call('eod', 'get_stock_history', { symbol, months: 3, endDate });
+      } catch (err) {
+        if (!/not found|no data/i.test(err.message)) throw err; // before listing or 5-year limit
+        done = true;
+        break;
+      }
+      const rows = normalizeBars(payload).filter((b) => b.date < date && !bars.has(b.date));
+      if (!rows.length) {
+        done = true;
+        break;
+      }
+      for (const bar of rows) bars.set(bar.date, bar);
+      const oldest = rows.reduce((min, b) => (b.date < min ? b.date : min), rows[0].date);
+      done = oldest <= goal;
+      endDate = payload.next_end_date ?? dayBefore(oldest);
+    }
+    return { bars: [...bars.values()].sort((a, b) => a.date.localeCompare(b.date)), done };
   }
 
   /** The latest end-of-day candle for many stocks, 50 to a request. */

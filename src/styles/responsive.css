@@ -116,3 +116,26 @@
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }
+
+/* Phone: the indicator list covers the lower half, leaving the chart in view above it. */
+@media (max-width: 760px) {
+  .drawer.wide { padding-bottom: 52dvh; }
+  .drawer.wide .drawer-head { position: static; }
+  .chart-tools .btn { margin-left: 0; }
+  .chart-layout.open { display: block; }
+  .indicators {
+    position: fixed;
+    inset: auto 0 0 0;
+    z-index: 2;
+    max-height: 48dvh;
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: 0 16px calc(16px + env(safe-area-inset-bottom));
+    border-left: 0;
+    border-top: 1px solid var(--line-strong);
+    border-radius: 16px 16px 0 0;
+    background: var(--surface);
+    box-shadow: 0 -8px 24px rgb(9 11 32 / 0.25);
+  }
+  .indicators-head { position: sticky; top: 0; z-index: 1; padding: 10px 0; border-bottom: 1px solid var(--line); background: var(--surface); }
+}

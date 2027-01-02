@@ -106,32 +106,41 @@ export function createHosted({ open, env = process.env, saveEveryMs = 2000, runL
     return { demo: false, hosted: true, connection: await connection(), scan, storage: await storageStats(scan.finishedAt) };
   }
 
-  /** Everything saved, sent piece by piece. What would not fit in one reply is counted, not silently lost. */
+  /**
+   * Everything saved, sent piece by piece, the older prices for the long charts last.
+   * What would not fit in one reply is counted, not silently lost.
+   */
   async function* everything() {
     const head = { exportedAt: new Date().toISOString(), watchlist: await store.getWatchlist(), settings: await store.getSettings(), breadth: await store.getBreadth() };
     let size = 0;
-    const left = { scans: 0, stocks: 0 };
+    const left = { scans: 0, margin: 0, shares: 0, stocks: 0, older: 0 };
     const piece = (text) => {
       size += Buffer.byteLength(text);
       return text;
     };
     const fits = (text, limit) => size + Buffer.byteLength(text) <= limit;
 
-    yield piece(`${JSON.stringify(head).slice(0, -1)},"scans":[`);
-    let first = true;
-    const dates = await store.scanDates(); // newest first, and at most half the room
-    for (const [i, date] of dates.entries()) {
-      const text = `${first ? '' : ','}${JSON.stringify(await store.getScan(date))}`;
-      if (!fits(text, EXPORT_LIMIT / 2)) {
-        left.scans = dates.length - i; // older ones are not even read
-        break;
+    // One record a day, newest first, until the reply is as full as `limit` allows.
+    async function* byDay(name, dates, get, limit) {
+      yield piece(`,"${name}":[`);
+      for (const [i, date] of dates.entries()) {
+        const text = `${i ? ',' : ''}${JSON.stringify(await get(date))}`;
+        if (!fits(text, limit)) {
+          left[name] = dates.length - i; // older ones are not even read
+          break;
+        }
+        yield piece(text);
       }
-      first = false;
-      yield piece(text);
+      yield piece(']');
     }
 
-    yield piece('],"prices":{');
-    first = true;
+    yield piece(JSON.stringify(head).slice(0, -1));
+    yield* byDay('scans', await store.scanDates(), (d) => store.getScan(d), EXPORT_LIMIT / 2);
+    yield* byDay('margin', await store.marginDates(), (d) => store.getMargin(d), EXPORT_LIMIT * 0.6);
+    yield* byDay('shares', await store.shareDates(), (d) => store.getShares(d), EXPORT_LIMIT * 0.65);
+
+    yield piece(',"prices":{');
+    let first = true;
     const symbols = await store.symbols();
     for (let i = 0; i < symbols.length; i += STORE_READS) {
       const batch = symbols.slice(i, i + STORE_READS);
@@ -139,6 +148,21 @@ export function createHosted({ open, env = process.env, saveEveryMs = 2000, runL
       for (const [j, symbol] of batch.entries()) {
         const text = `${first ? '' : ','}${JSON.stringify(symbol)}:${JSON.stringify(records[j])}`;
         if (!fits(text, EXPORT_LIMIT)) left.stocks++;
+        else {
+          first = false;
+          yield piece(text);
+        }
+      }
+    }
+    yield piece('},"olderPrices":{');
+    first = true;
+    const older = await store.olderSymbols();
+    for (let i = 0; i < older.length; i += STORE_READS) {
+      const batch = older.slice(i, i + STORE_READS);
+      const records = await mapLimit(batch, STORE_READS, (symbol) => store.getOlder(symbol));
+      for (const [j, symbol] of batch.entries()) {
+        const text = `${first ? '' : ','}${JSON.stringify(symbol)}:${JSON.stringify(records[j].bars)}`;
+        if (!fits(text, EXPORT_LIMIT)) left.older++;
         else {
           first = false;
           yield piece(text);
